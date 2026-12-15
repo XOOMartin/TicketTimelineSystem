@@ -1,5 +1,6 @@
 import { ReactNode, createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 
+import { clearResourceCache } from 'hooks/useResource'
 import * as api from 'lib/api'
 import { SignupInput, User } from 'types/worklog'
 
@@ -35,7 +36,11 @@ export function AuthProvider(props: { children: ReactNode }) {
   }, [])
 
   const logout = useCallback(async () => {
+    // Logged out isn't on the site: no longer active for the admins
+    await api.leavePresence().catch(() => {})
     await api.logout()
+    // The next person on this computer mustn't see this one's data
+    clearResourceCache()
     setUser(null)
   }, [])
 

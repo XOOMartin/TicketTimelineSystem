@@ -219,7 +219,8 @@ export const GLOSSARY: TermGroup[] = [
       },
       {
         term: 'Child ticket',
-        definition: 'A ticket under a spec. It keeps its own hours, rounds, status and steps.',
+        definition:
+          'A ticket under a parent (a spec, or a backend or web ticket made a parent). It keeps its own hours, rounds, status and steps.',
       },
       {
         term: '+ on a spec',
@@ -229,18 +230,18 @@ export const GLOSSARY: TermGroup[] = [
         term: 'Parent ticket #',
         aka: '↳ Parent #45 · No parent',
         definition:
-          'The parent ticket a child sits under. Optional, and can be set or changed later. It must already exist. Only a parent can have tickets under it, and a parent can’t go under another parent: two levels, parent then child.',
+          'The parent ticket a child sits under: its number for a spec (45), or with its repo for a backend or web parent (web#130). Optional, and can be set or changed later. It must already exist. Only a parent can have tickets under it, and a parent can’t go under another parent: two levels, parent then child.',
       },
       {
         term: 'Stand-alone',
         aka: 'Amber chip, in place of the red Parent chip',
         definition:
-          'A child spec made a parent by dragging it out of its parent (or by dropping another child on it). It works like a parent — tickets can go under it — but can be dragged back under a parent to be a child again. Only the table says Stand-alone: exports count it as a parent.',
+          'A child (spec, backend or web) made a parent by dragging it out of its parent (or by dropping another child on it). It works like a parent — tickets can go under it, and it takes no time of its own — but can be dragged back under a parent to be a child again. Only the table says Stand-alone: exports count it as a parent.',
       },
       {
         term: 'Moving a ticket',
         definition:
-          'Put a child under a different parent by double-clicking its parent chip, in the Edit form, or by dragging its row onto the parent. Its time moves with it. Dragging a child out of its parent takes it out, still a child. Dropping a child onto a child spec under no parent, or dragging that child spec out, makes it a parent; dragging that parent out again, or onto a parent, makes it a child again (with nothing under it). A parent added in Input timeline stays a parent.',
+          'Put a child under a different parent by double-clicking its parent chip, in the Edit form, or by dragging its row onto the parent. Its time moves with it. Dragging a child out of its parent takes it out, still a child. Dropping a child onto another child under no parent (spec, backend or web), or dragging that child out, makes it a parent; dragging that parent out again, or onto a parent, makes it a child again (with nothing under it). A parent added in Input timeline stays a parent.',
       },
       {
         term: 'Issues',
@@ -266,7 +267,7 @@ export const GLOSSARY: TermGroup[] = [
       {
         term: 'Check-in',
         definition:
-          'One entry of time on a phase of a ticket, from a timer or typed in. Each is at least 1 minute and at most 8 hours (a working day); a timer left running longer is logged in 8-hour pieces. My check-ins lists them.',
+          'One entry of time on a phase of a ticket, from a timer or typed in. Each is at least 1 minute, with no upper limit; a timer is logged as one entry however long it ran. My check-ins lists them.',
       },
       {
         term: 'Add without timer',
@@ -278,7 +279,7 @@ export const GLOSSARY: TermGroup[] = [
         term: 'Continue with timer',
         aka: 'Input timeline',
         definition:
-          'Opens the ticket’s progress steps straight away, to time the step you’re on (▷ Start) or type the time it took.',
+          'Adds a new ticket to My timeline (as Not started) and opens its progress steps straight away, to time the step you’re on (▷ Start) or type the time it took.',
       },
       {
         term: 'Total',

@@ -159,24 +159,49 @@ func TestTypeOfParentLevel(t *testing.T) {
 	parents := map[TicketKey]TicketKey{childSpec: spec}
 	// A spec with tickets under it is a parent: no type, even one saved
 	// before
-	if got := TypeOf(types, parents, spec); got != "" {
+	if got := TypeOf(types, parents, nil, spec); got != "" {
 		t.Errorf("parent spec type = %q, want none", got)
 	}
 	// So is one added as a parent (no type), under no spec
-	if got := TypeOf(types, parents, newParent); got != "" {
+	if got := TypeOf(types, parents, nil, newParent); got != "" {
 		t.Errorf("new parent spec type = %q, want none", got)
 	}
 	// A child spec added before its parent spec is set keeps its type
-	if got := TypeOf(types, parents, loneChild); got != TypeInvestigation {
+	if got := TypeOf(types, parents, nil, loneChild); got != TypeInvestigation {
 		t.Errorf("child spec with no parent yet: type = %q, want %q", got, TypeInvestigation)
 	}
 	// A spec under a spec is a child: its type
-	if got := TypeOf(types, parents, childSpec); got != TypeIntegration {
+	if got := TypeOf(types, parents, nil, childSpec); got != TypeIntegration {
 		t.Errorf("child spec type = %q, want %q", got, TypeIntegration)
 	}
 	// A backend or web ticket has a type whether or not it's under a spec
-	if got := TypeOf(types, parents, web); got != TypeImplementation {
+	if got := TypeOf(types, parents, nil, web); got != TypeImplementation {
 		t.Errorf("web ticket type = %q, want %q", got, TypeImplementation)
+	}
+}
+
+// Any SPinno ticket can be a parent: a backend or web ticket once it's made
+// one by dragging, or once tickets are under it. One with no type saved is
+// still a child, as only a spec is added as a parent.
+func TestTypeOfWebParent(t *testing.T) {
+	madeWeb := TicketKey{Project: project.SPinno, Repo: project.RepoWeb, Number: "130"}
+	webWithKids := TicketKey{Project: project.SPinno, Repo: project.RepoWeb, Number: "131"}
+	kid := TicketKey{Project: project.SPinno, Repo: project.RepoBackend, Number: "20"}
+	untypedWeb := TicketKey{Project: project.SPinno, Repo: project.RepoWeb, Number: "132"}
+	types := map[TicketKey]TicketType{kid: TypeImplementation}
+	parents := map[TicketKey]TicketKey{kid: webWithKids}
+	made := map[TicketKey]bool{madeWeb: true}
+	if got := TypeOf(types, parents, made, madeWeb); got != "" {
+		t.Errorf("web ticket made a parent: type = %q, want none", got)
+	}
+	if got := TypeOf(types, parents, made, webWithKids); got != "" {
+		t.Errorf("web ticket with tickets under it: type = %q, want none", got)
+	}
+	if got := TypeOf(types, parents, made, untypedWeb); got != TypeImplementation {
+		t.Errorf("web ticket with no type saved: type = %q, want %q", got, TypeImplementation)
+	}
+	if got := TypeOf(types, parents, made, kid); got != TypeImplementation {
+		t.Errorf("backend ticket under a web parent: type = %q, want %q", got, TypeImplementation)
 	}
 }
 

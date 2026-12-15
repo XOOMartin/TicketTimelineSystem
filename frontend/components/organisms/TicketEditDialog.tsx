@@ -14,7 +14,18 @@ import useAsyncAction from 'hooks/useAsyncAction'
 import useTouched from 'hooks/useTouched'
 import { formatHoursMinutes, formatShortHours, toClock, toDay, toISO } from 'lib/dates'
 import { latestRound, roundLabel } from 'lib/rounds'
-import { hasParentRepo, isParentTicket, isTicketNumber, parentNumberOf, reposOf, ticketDigits } from 'lib/tickets'
+import {
+  hasParentRepo,
+  isParentTicket,
+  isTicketNumber,
+  isUnderParent,
+  ParentRef,
+  parentInputOf,
+  parentLabelOf,
+  parseParentInput,
+  reposOf,
+} from 'lib/tickets'
+import { phaseOwnerOf, usesPhase } from 'lib/phases'
 import { TicketRow, TicketWorkInput } from 'types/worklog'
 
 import styles from 'styles/TicketProgress.module.css'
@@ -29,9 +40,9 @@ type Props = {
   initialField?: string
   // Saves one round's totals and the ticket's details
   onCorrect: (input: TicketWorkInput) => Promise<void>
-  // Moves a SPinno backend or web ticket under another spec ticket (its
-  // number, '' for none); specs are the user's spec tickets, as suggestions
-  onSetParent?: (row: TicketRow, parent: string) => Promise<void>
+  // Moves a SPinno ticket under another parent ticket (its number, '' for
+  // none, and repo); specs are the user's parent tickets, as suggestions
+  onSetParent?: (row: TicketRow, to: ParentRef) => Promise<void>
   specs?: TicketRow[]
   // Changes a SPinno ticket's type (its steps change with it)
   onSetType?: (row: TicketRow, type: string) => Promise<void>
@@ -54,8 +65,11 @@ const hoursToMinutes = (h: number | undefined) => Math.round((h ?? 0) * 60)
 // the ticket's details underneath.
 export default function TicketEditDialog(props: Props) {
   const { row, initialRound, initialField, onCorrect, onSetParent, specs = [], onSetType, onClose } = props
-  const { options, maxHours, statusLabel } = useOptions()
-  const phases = options?.phases ?? []
+  const { options, statusLabel } = useOptions()
+  // The phases its type (or BlackBox) uses, and any it has time in anyway
+  const phases = (options?.phases ?? []).filter(
+    (p) => usesPhase(p, phaseOwnerOf(row, options)) || (row.phaseHours[p.value] ?? 0) > 0,
+  )
 
   // A double-clicked phase: its box appears once the phases have loaded, after
   // the pop-up's first focus, so it is focused (contents selected, ready to
@@ -86,16 +100,17 @@ export default function TicketEditDialog(props: Props) {
   const [startDate, setStartDate] = useState(row.startDate)
   const [endDate, setEndDate] = useState(row.endDate)
   const [note, setNote] = useState(row.note)
-  // The parent ticket a child sits under; a parent ticket (a spec with no
-  // type) goes under nothing
+  // The parent ticket a child sits under, as typed ("120" for a spec, or
+  // "web#130"); a parent ticket goes under nothing
   const isChild = hasParentRepo(row) && Boolean(onSetParent) && !isParentTicket(row)
-  const [parent, setParent] = useState(row.parent ?? '')
-  const parentNumber = parentNumberOf(parent)
-  const parentChanged = isChild && parentNumber !== (row.parent ?? '')
+  const [parent, setParent] = useState(parentInputOf(row))
+  const to = parseParentInput(parent)
+  const parentNumber = to.parent
+  const parentChanged = isChild && !isUnderParent(row, to)
   // A SPinno ticket's type: changing it starts its steps over in the new
-  // type. A parent ticket (a spec with no type, put under no spec) has none.
+  // type. A parent ticket (no type, put under no parent) has none.
   const isParentLevel = isParentTicket(row) && parentNumber === ''
-  // A parent ticket (a spec with no type) takes no time of its own
+  // A parent ticket takes no time of its own
   const isParentRow = isParentTicket(row)
   const types = isParentLevel ? [] : (options?.ticketTypes[row.repo] ?? [])
   const [type, setType] = useState(row.type ?? '')
@@ -129,17 +144,13 @@ export default function TicketEditDialog(props: Props) {
   const bad = rounds.flatMap((r) =>
     phases.filter((p) => Number.isNaN(parseDuration(times[r]?.[p.value] ?? '') ?? 0)).map((p) => ({ r, p })),
   )[0]
-  const tooMuch = rounds.flatMap((r) =>
-    phases.filter((p) => typed(r, p.value) - was(r, p.value) > maxHours * 60).map((p) => ({ r, p })),
-  )[0]
   if (title.trim() === '') missing = 'Add a short title'
   else if (isDone && addsRound) missing = 'A done ticket can’t get a new revision: change its status first'
   else if (bad) missing = `Fix the time for ${bad.p.label} in ${roundLabel(bad.r)}`
-  else if (tooMuch) missing = `Add at most ${maxHours} h to ${tooMuch.p.label} at a time`
   else if (status === 'blocked' && note.trim() === '') missing = 'Say what is blocking the ticket in the note'
   else if (startDate && endDate && endDate < startDate) missing = 'The end date can’t be before the start date'
   else if (parentChanged && parentNumber !== '' && !isTicketNumber(parentNumber))
-    missing = 'The parent spec is a ticket number, like 120'
+    missing = 'The parent is a ticket number, like 120 or web#130'
   else if (!changedRounds.length && !detailsChanged && !parentChanged && !typeChanged) missing = 'No changes yet'
 
   // Each detail's problem, shown beside it as it's changed
@@ -177,7 +188,7 @@ export default function TicketEditDialog(props: Props) {
       async () => {
         // One save per round that changed; details go with each. With only
         // details changed, they go with the round on screen. A new parent
-        // spec is saved on its own.
+        // is saved on its own.
         const rounds = changedRounds.length ? changedRounds : detailsChanged ? [round] : []
         for (const r of rounds) {
           await onCorrect({
@@ -196,7 +207,7 @@ export default function TicketEditDialog(props: Props) {
             endDate,
           })
         }
-        if (parentChanged && onSetParent) await onSetParent(row, parentNumber)
+        if (parentChanged && onSetParent) await onSetParent(row, to)
         if (typeChanged && onSetType) await onSetType(row, type)
       },
       { stayBusy: true },
@@ -215,7 +226,7 @@ export default function TicketEditDialog(props: Props) {
             {isParentRow ? ' from its tickets' : ''}
           </span>
           {repoLabel && <span>{repoLabel}</span>}
-          {row.parent && <span>Under parent #{row.parent}</span>}
+          {row.parent && <span>Under parent {parentLabelOf(row)}</span>}
         </div>
 
         {isParentRow ? (
@@ -355,10 +366,9 @@ export default function TicketEditDialog(props: Props) {
                   label="Parent ticket #"
                   value={parent}
                   data-autofocus={initialField === 'parent' || undefined}
-                  onChange={(e) => setParent(ticketDigits(e.target.value))}
-                  inputMode="numeric"
+                  onChange={(e) => setParent(e.target.value)}
                   list="edit-spec-tickets"
-                  placeholder="None"
+                  placeholder="None · 120 · web#130"
                 />
                 <ParentTicketOptions id="edit-spec-tickets" tickets={specs} />
               </>

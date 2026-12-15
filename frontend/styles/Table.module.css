@@ -5,6 +5,19 @@
   background: var(--surface);
 }
 
+/* A table with a pager under it: the frame, with only the table scrolling
+   sideways so the pager stays in view */
+.framed {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -62,6 +75,17 @@
 
 .names {
   min-width: 110px;
+}
+
+/* A ticket or person that opens their timeline */
+.link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.link:hover,
+.link:focus-visible {
+  text-decoration: underline;
 }
 
 .muted {

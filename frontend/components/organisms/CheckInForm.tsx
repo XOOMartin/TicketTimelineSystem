@@ -7,15 +7,16 @@ import FormField from 'components/molecules/FormField'
 import SelectField from 'components/molecules/SelectField'
 import TextAreaField from 'components/molecules/TextAreaField'
 import FormActions from 'components/molecules/FormActions'
-import ReadOnlyField from 'components/molecules/ReadOnlyField'
 import useOptions from 'hooks/useOptions'
+import TimerClock from 'components/molecules/TimerClock'
 import useTimer from 'hooks/useTimer'
 import useAsyncAction from 'hooks/useAsyncAction'
 import useTouched from 'hooks/useTouched'
-import { formatClock, formatHoursMinutes, toClock, toDay, toISO } from 'lib/dates'
+import { formatHoursMinutes, toClock, toDay, toISO } from 'lib/dates'
 import { latestRound, roundLabel, roundPhaseHours } from 'lib/rounds'
 import { isParentTicket, parseTicketInput, reposOf, sameTicket } from 'lib/tickets'
 import { plural } from 'lib/text'
+import { phaseOwnerOf, usesPhase } from 'lib/phases'
 import { CheckIn, CheckInInput, StoppedTimer, TicketRow, TicketWorkInput } from 'types/worklog'
 
 import styles from 'styles/Card.module.css'
@@ -47,7 +48,7 @@ function toPhaseText(phaseHours: Record<string, number>): Record<string, string>
 
 export default function CheckInForm(props: Props) {
   const { defaultProject, knownTickets, checkIn, ticketRow, onLog, onCorrect, onUpdate, onCancel } = props
-  const { options, maxHours } = useOptions()
+  const { options } = useOptions()
   const source = checkIn ?? ticketRow
   const isCorrecting = !checkIn && ticketRow !== undefined
 
@@ -80,15 +81,18 @@ export default function CheckInForm(props: Props) {
   const isBlocked = status === 'blocked'
   // Blank or zero counts as nothing; NaN fails the range check
   const minutesOf = (text: string) => parseDuration(text) ?? 0
-  // Totals have no cap, but each entry does, so only what is added counts
-  const inRange = (minutes: number) => minutes >= 0 && (isCorrecting || minutes <= maxHours * 60)
+  // No upper limit on time
+  const inRange = (minutes: number) => minutes >= 0
   const loggedMinutes = (p: string) => Math.round((roundPhaseHours(ticketRow, round)[p] ?? 0) * 60)
 
-  const phases = options?.phases ?? []
+  // The phases the ticket's type (or BlackBox) uses, and any it has time in
+  const phaseOwner = phaseOwnerOf({ project, repo, type: ticketRow?.type }, options)
+  const phases = (options?.phases ?? []).filter(
+    (p) => usesPhase(p, phaseOwner) || loggedMinutes(p.value) > 0 || p.value === phase,
+  )
   const typed = phases.map((p) => ({ ...p, minutes: minutesOf(phaseTime[p.value] ?? '') }))
   const filled = typed.filter((t) => t.minutes > 0)
   const badPhase = typed.find((t) => !inRange(t.minutes))
-  const overAdded = isCorrecting ? typed.find((t) => t.minutes - loggedMinutes(t.value) > maxHours * 60) : undefined
   const totalMinutes = filled.reduce((sum, t) => sum + t.minutes, 0)
   const spentMinutes = minutesOf(spent)
 
@@ -119,7 +123,6 @@ export default function CheckInForm(props: Props) {
   else if (checkIn && phase === '') missing = 'Pick the task'
   else if (checkIn && !(spentMinutes > 0 && inRange(spentMinutes))) missing = 'Enter the time spent'
   else if (!checkIn && badPhase) missing = `Fix the time for ${badPhase.label}`
-  else if (overAdded) missing = `Add at most ${maxHours} h to ${overAdded.label} at a time`
   else if (!checkIn && filled.length === 0) missing = 'Enter the time for at least one phase'
   else if (isBlocked && note.trim() === '') missing = 'Say what is blocking the ticket'
   else if (!checkIn && startDate && endDate && endDate < startDate)
@@ -261,9 +264,18 @@ export default function CheckInForm(props: Props) {
           {/* When correcting, the ticket is in the pop-up's title and can't change */}
           {!isCorrecting && (
             <>
-              {/* Fixed: the project the user chose at signup (or the ticket's
-                  own, when it's one they already have) */}
-              <ReadOnlyField label="Project" value={project} title="Your team’s project" />
+              {/* The user's team's project to start with; the repo is each
+                  project's own, so it starts over */}
+              <SelectField
+                label="Project"
+                value={project}
+                onChange={(e) => {
+                  setProject(e.target.value)
+                  setRepo('')
+                }}
+                options={options?.projects ?? [project]}
+                aria-required
+              />
               {repos.length > 0 && (
                 <SelectField
                   label="Repo"
@@ -382,7 +394,6 @@ export default function CheckInForm(props: Props) {
                 label="Time spent"
                 value={spent}
                 onChange={setSpent}
-                maxHours={maxHours}
                 placeholder="e.g. 1h30m"
               />
             </>
@@ -447,13 +458,12 @@ export default function CheckInForm(props: Props) {
                 tag={known?.phase === p.value ? 'Current' : undefined}
                 value={phaseTime[p.value] ?? ''}
                 onChange={(text) => setPhaseTime((prev) => ({ ...prev, [p.value]: text }))}
-                maxHours={isCorrecting ? undefined : maxHours}
                 placeholder="—"
                 inline
                 status={
                   isTiming(p.value) && (
                     <span className={styles.timing}>
-                      {timers.isPaused ? 'Paused' : 'Timing'} · {formatClock(timers.elapsed)} ·{' '}
+                      {timers.isPaused ? 'Paused' : 'Timing'} · <TimerClock /> ·{' '}
                       <button
                         type="button"
                         className={styles.linkButton}

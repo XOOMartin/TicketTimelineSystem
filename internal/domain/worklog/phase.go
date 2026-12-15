@@ -59,17 +59,33 @@ var oldPhaseLabels = map[Phase]string{
 	PhaseReview:       "Review",
 }
 
-// Phases lists every phase in workflow order.
-func Phases() []Phase {
+// builtInPhases are the phases the app comes with, in workflow order. They
+// can be renamed and moved but not removed: confirmations and reviews move
+// tickets on by them (see CheckInService.RecordOutcome).
+func builtInPhases() []Phase {
 	return []Phase{PhaseInvestigation, PhaseConfirmation, PhasePlanning, PhaseCoding, PhaseTesting, PhaseReview}
 }
 
+// Phases lists every phase in workflow order: the table's columns, as an
+// admin set them (UsePhases), or the built-in six.
+func Phases() []Phase {
+	settings := PhaseSettings()
+	phases := make([]Phase, len(settings))
+	for i, s := range settings {
+		phases[i] = s.Phase
+	}
+	return phases
+}
+
 // ParsePhase accepts the key ("coding") or the label ("Coding
-// (Implementation)"), so values typed into a spreadsheet import cleanly.
+// (Implementation)"), so values typed into a spreadsheet import cleanly. A
+// built-in phase's original and earlier labels still match after a rename,
+// so older spreadsheets keep importing.
 func ParsePhase(s string) (Phase, error) {
 	s = strings.TrimSpace(s)
-	for _, p := range Phases() {
-		if strings.EqualFold(s, string(p)) || strings.EqualFold(s, phaseLabels[p]) ||
+	for _, set := range PhaseSettings() {
+		p := set.Phase
+		if strings.EqualFold(s, string(p)) || strings.EqualFold(s, set.Label) || strings.EqualFold(s, phaseLabels[p]) ||
 			(oldPhaseLabels[p] != "" && strings.EqualFold(s, oldPhaseLabels[p])) {
 			return p, nil
 		}
@@ -77,13 +93,20 @@ func ParsePhase(s string) (Phase, error) {
 	return "", fmt.Errorf("%w: unknown phase %q", ErrInvalid, s)
 }
 
-func (p Phase) Label() string { return phaseLabels[p] }
+// Label is the phase's full name, the progress sheets' column header.
+func (p Phase) Label() string { return settingOf(p).Label }
 
 // ShortLabel is the phase's name where space is tight, e.g. "Confirm".
-func (p Phase) ShortLabel() string { return shortPhaseLabels[p] }
+func (p Phase) ShortLabel() string { return settingOf(p).ShortLabel }
 
 // Hint says what the phase is.
-func (p Phase) Hint() string { return phaseHints[p] }
+func (p Phase) Hint() string { return settingOf(p).Hint }
+
+// Color is the phase's colour in charts and the table, e.g. "#5b9dff".
+func (p Phase) Color() string { return settingOf(p).Color }
+
+// IsBuiltIn reports whether the phase is one the app came with.
+func (p Phase) IsBuiltIn() bool { return phaseLabels[p] != "" }
 
 func (p Phase) order() int {
 	for i, q := range Phases() {

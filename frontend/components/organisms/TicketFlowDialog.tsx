@@ -4,11 +4,12 @@ import Badge from 'components/atoms/Badge'
 import Button from 'components/atoms/Button'
 import Icon from 'components/atoms/Icon'
 import DurationField, { parseDuration } from 'components/molecules/DurationField'
-import FormField from 'components/molecules/FormField'
 import Modal from 'components/molecules/Modal'
 import Stepper, { Step } from 'components/molecules/Stepper'
 import useAsyncAction from 'hooks/useAsyncAction'
 import useOptions from 'hooks/useOptions'
+import TimerClock from 'components/molecules/TimerClock'
+import TimerMinimumNote from 'components/molecules/TimerMinimumNote'
 import useTimer from 'hooks/useTimer'
 import { formatClock, formatShortDay, formatShortHours } from 'lib/dates'
 import { shortPhase } from 'lib/phases'
@@ -37,7 +38,7 @@ type Props = {
 // asking for changes goes back a step, or starts a revision.
 export default function TicketFlowDialog(props: Props) {
   const { row, onSetStep, onOutcome, onClose, onBack } = props
-  const { options, maxHours, phaseLabel, statusLabel, typeLabel: typeLabelOf } = useOptions()
+  const { options, phaseLabel, statusLabel, typeLabel: typeLabelOf } = useOptions()
   const timers = useTimer()
 
   // A SPinno ticket has a type with its own steps; a BlackBox one steps
@@ -70,7 +71,6 @@ export default function TicketFlowDialog(props: Props) {
 
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [spent, setSpent] = useState('')
-  const [comment, setComment] = useState('')
   const { run, isBusy, error } = useAsyncAction()
   // Runs a change; once it's saved, the form starts fresh on the ticket's
   // (new) current step. On failure it says why, keeping the input.
@@ -78,7 +78,6 @@ export default function TicketFlowDialog(props: Props) {
     if (!(await run(action))) return
     setOutcome(null)
     setSpent('')
-    setComment('')
     setViewed(null)
   }
 
@@ -134,18 +133,28 @@ export default function TicketFlowDialog(props: Props) {
       .catch(() => {})
 
   const spentMinutes = parseDuration(spent)
-  // Over the most one entry can hold is flagged beside the box and can't be saved
-  const spentIsValid =
-    spentMinutes === null || (!Number.isNaN(spentMinutes) && spentMinutes >= 0 && spentMinutes <= maxHours * 60)
+  const spentIsValid = spentMinutes === null || (!Number.isNaN(spentMinutes) && spentMinutes >= 0)
   const spentHours = (spentMinutes ?? 0) / 60
 
   // Finishes the step with a result (and the time typed in, if any)
   const finish = (result: Outcome, message: string) =>
     step &&
     act(async () => {
-      // A work step still being timed ends first, so its time isn't lost
-      if (isTimingHere) await timers.stop()
-      await onOutcome({ step: step.key, outcome: result, round, hours: spentHours, comment, title: row.title }, message)
+      // A work step still being timed ends first, so its time isn't lost:
+      // in the same request as the result, one trip instead of two
+      await onOutcome(
+        {
+          step: step.key,
+          outcome: result,
+          round,
+          hours: spentHours,
+          // Reviews take no comment, just their time and result
+          comment: '',
+          title: row.title,
+          stopTimer: isTimingHere || undefined,
+        },
+        message,
+      )
     })
 
   // What a review's results lead to
@@ -266,7 +275,7 @@ export default function TicketFlowDialog(props: Props) {
                     <span
                       className={isTimingHere && !timers.isPaused ? `${styles.clock} ${styles.running}` : styles.clock}
                     >
-                      {formatClock(isTimingHere ? timers.elapsed : 0)}
+                      {isTimingHere ? <TimerClock /> : formatClock(0)}
                     </span>
                     {isTimingHere ? (
                       <div className={styles.timerButtons}>
@@ -295,11 +304,11 @@ export default function TicketFlowDialog(props: Props) {
                         ? `Starting ends the timer on ${t.ticketKey}`
                         : 'Counts while you work'}
                   </p>
+                  {isTimingHere && <TimerMinimumNote />}
                 </div>
                 {!isTimingHere && (
                   <div className={`${styles.way} ${styles.typed}`}>
                     <DurationField
-                      maxHours={maxHours}
                       label="Or enter the time"
                       value={spent}
                       onChange={setSpent}
@@ -322,7 +331,6 @@ export default function TicketFlowDialog(props: Props) {
               <div className={styles.form}>
                 <div className={styles.reviewRow}>
                   <DurationField
-                    maxHours={maxHours}
                     label="Time it took (optional)"
                     value={spent}
                     onChange={setSpent}
@@ -366,19 +374,9 @@ export default function TicketFlowDialog(props: Props) {
                   </div>
                 </div>
                 <div className={styles.commentRow}>
-                  {/* No comment in the Confirm phase: just its time and result
-                      (the empty span keeps the button on the right) */}
-                  {step.phase === 'confirmation' ? (
-                    <span />
-                  ) : (
-                    <FormField
-                      label="Comment (optional)"
-                      value={comment}
-                      onChange={(e) => setComment(e.target.value)}
-                      placeholder={outcome === 'changes_requested' ? 'What needs changing?' : ''}
-                      maxLength={300}
-                    />
-                  )}
+                  {/* No comment, just the time and result (the empty span keeps
+                      the button on the right) */}
+                  <span />
                   <Button
                     variant="primary"
                     onClick={() =>

@@ -13,8 +13,6 @@ import (
 )
 
 const (
-	// The most one entry of time can hold: a working day
-	MaxHours       = 8
 	maxTitleLength = 200
 	maxNoteLength  = 1000
 )
@@ -116,8 +114,8 @@ func New(id ID, userID user.ID, source Source, entry Entry, createdAt time.Time)
 }
 
 // Restore rebuilds a check-in that was already saved, as it was saved. The
-// rules for new entries (e.g. MaxHours) aren't applied again: an entry
-// saved under an earlier limit still loads, and only a change to it has to
+// rules for new entries aren't applied again: an entry saved under an
+// earlier rule still loads, and only a change to it has to
 // meet today's rules.
 func Restore(id ID, userID user.ID, source Source, entry Entry, createdAt time.Time) *CheckIn {
 	return &CheckIn{id: id, userID: userID, source: source, entry: entry, createdAt: createdAt}
@@ -154,8 +152,8 @@ func (c *CheckIn) Revise(e Entry) error {
 		return fmt.Errorf("%w: phase is required", ErrInvalid)
 	case e.Status.Label() == "":
 		return fmt.Errorf("%w: status is required", ErrInvalid)
-	case math.IsNaN(e.Hours) || e.Hours <= 0 || e.Hours > MaxHours:
-		return fmt.Errorf("%w: time spent must be at least 1 minute and at most %d hours", ErrInvalid, MaxHours)
+	case math.IsNaN(e.Hours) || math.IsInf(e.Hours, 0) || e.Hours <= 0:
+		return fmt.Errorf("%w: time spent must be at least 1 minute", ErrInvalid)
 	case e.Status == StatusBlocked && e.Note == "":
 		return fmt.Errorf("%w: say what is blocking the ticket in the note", ErrInvalid)
 	case len([]rune(e.Note)) > maxNoteLength:

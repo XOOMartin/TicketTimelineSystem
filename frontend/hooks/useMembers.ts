@@ -1,5 +1,6 @@
 import * as api from 'lib/api'
 import { errorMessage } from 'lib/errors'
+import useAuth from 'hooks/useAuth'
 import useResource from 'hooks/useResource'
 import useWeek from 'hooks/useWeek'
 
@@ -7,7 +8,13 @@ import useWeek from 'hooks/useWeek'
 // team or role.
 export default function useMembers() {
   const [week, setWeek] = useWeek()
-  const { data, isLoading, error, setError, reload } = useResource(() => api.fetchMembers(week), [week])
+  const { user } = useAuth()
+  // Kept per user and week, so coming back to Members shows them at once
+  const { data, isLoading, error, setError, reload } = useResource(
+    () => api.fetchMembers(week),
+    [week],
+    user ? `members:${user.id}:${week}` : null,
+  )
 
   const assign = async (id: string, team: string, role: string) => {
     try {

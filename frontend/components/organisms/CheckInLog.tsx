@@ -2,7 +2,7 @@ import Badge from 'components/atoms/Badge'
 import Button from 'components/atoms/Button'
 import Icon from 'components/atoms/Icon'
 import useOptions from 'hooks/useOptions'
-import { formatDateTime, formatHours } from 'lib/dates'
+import { formatDateTime, formatShortHours } from 'lib/dates'
 import { roundLabel } from 'lib/rounds'
 import { CheckIn } from 'types/worklog'
 
@@ -56,7 +56,7 @@ export default function CheckInLog(props: Props) {
               <td>
                 <Badge value={c.status}>{statusLabel(c.status)}</Badge>
               </td>
-              <td className={styles.num}>{formatHours(c.hours)}</td>
+              <td className={styles.num}>{formatShortHours(c.hours)}</td>
               <td className={styles.muted}>{c.note}</td>
               <td>
                 <div className={styles.actions}>

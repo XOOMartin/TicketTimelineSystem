@@ -19,6 +19,9 @@ type Repository interface {
 	FindByTicket(ctx context.Context, userID user.ID, ticket TicketKey) ([]*CheckIn, error)
 	// FindUntil returns every check-in on or before the day, oldest first.
 	FindUntil(ctx context.Context, last calendar.Day) ([]*CheckIn, error)
+	// FindByUserUntil returns the user's check-ins on or before the day,
+	// oldest first: FindUntil for one user, without reading everyone's.
+	FindByUserUntil(ctx context.Context, userID user.ID, last calendar.Day) ([]*CheckIn, error)
 	// Save inserts or updates the check-in. It returns ErrDuplicate when the
 	// user already has a check-in for the same ticket, phase and time.
 	Save(ctx context.Context, c *CheckIn) error

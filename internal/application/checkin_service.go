@@ -229,6 +229,49 @@ func (s *CheckInService) Week(ctx context.Context, u *user.User, day string) (*M
 	return weekFor(ctx, s.checkIns, s.dates, s.progress, s.planned, s.parents, s.types, u, day)
 }
 
+// AllTime returns the user's whole timeline: every ticket they've logged time
+// on or added, from the week of the first one to this week.
+func (s *CheckInService) AllTime(ctx context.Context, u *user.User, now time.Time) (*MyWeek, error) {
+	period, err := allTimeOf(ctx, s.checkIns, s.planned, u, calendar.DayOf(now))
+	if err != nil {
+		return nil, err
+	}
+	return timelineFor(ctx, s.checkIns, s.dates, s.progress, s.planned, s.parents, s.types, u, period)
+}
+
+// allTimeOf is the period covering everything in u's timeline: from the week
+// of their first check-in or added ticket (this week if they have neither)
+// to the end of this week.
+func allTimeOf(
+	ctx context.Context,
+	checkIns worklog.Repository,
+	plannedTickets worklog.PlannedTicketRepository,
+	u *user.User,
+	today calendar.Day,
+) (calendar.Period, error) {
+	thisWeek := calendar.WeekOf(today)
+	history, err := checkIns.FindByUserUntil(ctx, u.ID(), thisWeek.Last())
+	if err != nil {
+		return calendar.Period{}, err
+	}
+	planned, err := plannedTickets.FindByUser(ctx, u.ID())
+	if err != nil {
+		return calendar.Period{}, err
+	}
+	first := thisWeek.First()
+	for _, c := range history {
+		if c.Day().Before(first) {
+			first = c.Day()
+		}
+	}
+	for _, p := range planned {
+		if p.AddedOn.Before(first) {
+			first = p.AddedOn
+		}
+	}
+	return calendar.NewPeriod(calendar.WeekOf(first).First(), thisWeek.Last())
+}
+
 // weekFor builds u's dashboard. It is shared with MemberService so admins
 // see exactly what the member sees.
 func weekFor(
@@ -262,21 +305,18 @@ func timelineFor(
 	u *user.User,
 	period calendar.Period,
 ) (*MyWeek, error) {
-	mine, err := checkIns.FindByUser(ctx, u.ID(), period)
+	// Ticket totals cover the whole history: the user's check-ins up to the
+	// end of the week
+	history, err := checkIns.FindByUserUntil(ctx, u.ID(), period.Last())
 	if err != nil {
 		return nil, err
 	}
-
-	// Ticket totals cover the whole history, so load everything up to the
-	// end of the week and keep only this user's part.
-	all, err := checkIns.FindUntil(ctx, period.Last())
-	if err != nil {
-		return nil, err
-	}
-	var history []*worklog.CheckIn
-	for _, c := range all {
-		if c.OwnedBy(u.ID()) {
-			history = append(history, c)
+	// The period's own check-ins are the end of that history, newest first
+	// (as FindByUser lists them), so they need no query of their own
+	var mine []*worklog.CheckIn
+	for i := len(history) - 1; i >= 0; i-- {
+		if !history[i].Day().Before(period.First()) {
+			mine = append(mine, history[i])
 		}
 	}
 	data := report.Build(period, history, []*user.User{u}, calendar.DayOf(time.Now()))
@@ -292,12 +332,13 @@ func timelineFor(
 		return nil, err
 	}
 	data.Tickets = withPlanned(u, period, history, dates, planned, data.Tickets)
-	setAddedAt(data.Tickets, history, planned)
-	// The spec ticket each backend or web ticket sits under
+	// The parent ticket each SPinno ticket sits under
 	parents, err := ticketParents.FindByUser(ctx, u.ID())
 	if err != nil {
 		return nil, err
 	}
+	data.Tickets = withFamilies(period, history, []*user.User{u}, parents, data.Tickets)
+	setAddedAt(data.Tickets, history, planned)
 	// A spec ticket's total takes in the time on the tickets under it, all
 	// of it as with its own total, whether or not they were worked this week
 	childHours := map[worklog.TicketKey]float64{}
@@ -350,6 +391,7 @@ func timelineFor(
 	for i, t := range data.Tickets {
 		if parent, ok := parents[t.Ticket]; ok {
 			data.Tickets[i].Parent = parent.Number
+			data.Tickets[i].ParentRepo = string(parent.Repo)
 		}
 		data.Tickets[i].ChildHours = math.Round(childHours[t.Ticket]*100) / 100
 		data.Tickets[i].ChildCount = childCount[t.Ticket]
@@ -429,7 +471,7 @@ func timelineFor(
 	}
 	for i, t := range data.Tickets {
 		data.Tickets[i].MadeParent = madeParents[t.Ticket]
-		tt := worklog.TypeOf(types, parents, t.Ticket)
+		tt := worklog.TypeOf(types, parents, madeParents, t.Ticket)
 		if tt == "" {
 			continue
 		}
@@ -481,19 +523,23 @@ func withPlanned(
 		if worked[key] || period.Last().Before(p.AddedOn) {
 			continue
 		}
-		if d, ok := dates[key]; ok && d.End != nil && d.End.Before(period.First()) {
+		// Gone after its end date, but not before the week it was added: a
+		// ticket finished before it was put in the table (an end date before
+		// the day it was added) would otherwise be in no week at all
+		if d, ok := dates[key]; ok && d.End != nil && d.End.Before(period.First()) && p.AddedOn.Before(period.First()) {
 			continue
 		}
 		rows = append(rows, report.TicketRow{
-			Ticket:     key,
-			Title:      p.Title,
-			Assignees:  []string{u.Name()},
-			Status:     p.Status,
-			PhaseHours: map[worklog.Phase]float64{},
-			Rounds:     []report.RoundRow{},
-			Step:       worklog.PhaseInvestigation,
-			StepRound:  1,
-			Note:       p.Note,
+			Ticket:      key,
+			Title:       p.Title,
+			Assignees:   []string{u.Name()},
+			AssigneeIDs: []string{string(u.ID())},
+			Status:      p.Status,
+			PhaseHours:  map[worklog.Phase]float64{},
+			Rounds:      []report.RoundRow{},
+			Step:        worklog.Phases()[0], // the first column, wherever an admin put it
+			StepRound:   1,
+			Note:        p.Note,
 		})
 		added = true
 	}
@@ -506,6 +552,72 @@ func withPlanned(
 			return a.Number < b.Number
 		})
 	}
+	return rows
+}
+
+// withFamilies adds the tickets under each parent in the rows that weren't
+// worked in the period (worked an earlier week), so an open parent shows all
+// of its tickets, each with its whole timeline and no hours in the period.
+// Tickets added without time are already rows in every week from the one they
+// were added in, and tickets first worked after the period don't exist yet.
+func withFamilies(
+	period calendar.Period,
+	history []*worklog.CheckIn,
+	people []*user.User,
+	parents map[worklog.TicketKey]worklog.TicketKey,
+	rows []report.TicketRow,
+) []report.TicketRow {
+	if len(parents) == 0 || len(history) == 0 {
+		return rows
+	}
+	shown := make(map[worklog.TicketKey]bool, len(rows))
+	for _, r := range rows {
+		shown[r.Ticket] = true
+	}
+	// A ticket joins when any parent above it is a row (a ticket under a
+	// smaller spec, too, as that spec joins with it)
+	missing := map[worklog.TicketKey]bool{}
+	for _, c := range history {
+		key := c.Ticket()
+		if shown[key] || missing[key] {
+			continue
+		}
+		for _, above := range worklog.Ancestors(key, parents) {
+			if shown[above] {
+				missing[key] = true
+				break
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return rows
+	}
+	// Their rows as they stood at the period's end: built over all of the
+	// history, then with nothing in the period
+	first := period.First()
+	for _, c := range history {
+		if c.Day().Before(first) {
+			first = c.Day()
+		}
+	}
+	all, err := calendar.NewPeriod(first, period.Last())
+	if err != nil {
+		return rows
+	}
+	for _, r := range report.Build(all, history, people, calendar.DayOf(time.Now())).Tickets {
+		if !missing[r.Ticket] {
+			continue
+		}
+		r.PeriodHours = 0
+		rows = append(rows, r)
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		a, b := rows[i].Ticket, rows[j].Ticket
+		if a.Project != b.Project {
+			return a.Project < b.Project
+		}
+		return a.Number < b.Number
+	})
 	return rows
 }
 
@@ -568,8 +680,10 @@ type AddTicketCommand struct {
 	Repo    string
 	Ticket  string
 	Title   string
-	Parent  string // a backend or web ticket's spec ticket number; "" for none
-	Type    string // a SPinno ticket's type; "" for its repo's default
+	Parent  string // a SPinno ticket's parent ticket number; "" for none
+	// The parent's repo: spec, backend or web; "" for spec
+	ParentRepo string
+	Type       string // a SPinno ticket's type; "" for its repo's default
 }
 
 // AddTicket puts a ticket in the user's timeline with no time yet, so it shows
@@ -578,9 +692,6 @@ type AddTicketCommand struct {
 func (s *CheckInService) AddTicket(ctx context.Context, u *user.User, cmd AddTicketCommand) (worklog.PlannedTicket, error) {
 	key, err := worklog.ParseTicketKey(cmd.Project, cmd.Repo, cmd.Ticket)
 	if err != nil {
-		return worklog.PlannedTicket{}, err
-	}
-	if err := ownProject(ctx, s.checkIns, s.planned, u, key); err != nil {
 		return worklog.PlannedTicket{}, err
 	}
 	if in, err := inTimeline(ctx, s.checkIns, s.planned, u.ID(), key); err != nil {
@@ -601,11 +712,11 @@ func (s *CheckInService) AddTicket(ctx context.Context, u *user.User, cmd AddTic
 	// Checked before saving anything, so a bad parent adds nothing
 	var parent *worklog.TicketKey
 	if strings.TrimSpace(cmd.Parent) != "" {
-		p, err := s.existingSpec(ctx, u, key, cmd.Parent)
+		p, err := s.existingParent(ctx, u, key, cmd.ParentRepo, cmd.Parent)
 		if err != nil {
 			return worklog.PlannedTicket{}, err
 		}
-		// A new ticket is a child; its spec can't be one
+		// A new ticket is a child; its parent can't be one
 		if err := s.twoLevels(ctx, u, nil, p); err != nil {
 			return worklog.PlannedTicket{}, err
 		}
@@ -640,14 +751,14 @@ func (s *CheckInService) SetType(ctx context.Context, u *user.User, projectName,
 	if err != nil {
 		return err
 	}
-	parents, types, err := hierarchy(ctx, s.parents, s.types, u.ID())
+	parents, types, made, err := hierarchy(ctx, s.parents, s.types, u.ID())
 	if err != nil {
 		return err
 	}
-	if worklog.IsParentLevel(key, parents, types) {
-		return fmt.Errorf("%w: a parent ticket has no type; put it under a spec ticket to give it one", worklog.ErrInvalid)
+	if worklog.IsParentLevel(key, parents, types, made) {
+		return fmt.Errorf("%w: a parent ticket has no type; put it under a parent ticket to give it one", worklog.ErrInvalid)
 	}
-	if worklog.TypeOf(types, parents, key) == t {
+	if worklog.TypeOf(types, parents, made, key) == t {
 		_, chosen := types[key]
 		if chosen {
 			return nil
@@ -665,10 +776,10 @@ func (s *CheckInService) typeOf(ctx context.Context, userID user.ID, key worklog
 	return typeOfTicket(ctx, s.parents, s.types, userID, key)
 }
 
-// SetParent puts a SPinno backend or web ticket under a spec ticket (its
-// number), or under none when parent is "". It can be moved at any time,
-// even before time is logged on it.
-func (s *CheckInService) SetParent(ctx context.Context, u *user.User, projectName, repo, ticket, parent string) error {
+// SetParent puts a SPinno ticket under a parent ticket (its repo, "" for
+// spec, and number), or under none when parent is "". It can be moved at any
+// time, even before time is logged on it.
+func (s *CheckInService) SetParent(ctx context.Context, u *user.User, projectName, repo, ticket, parentRepo, parent string) error {
 	key, err := worklog.ParseTicketKey(projectName, repo, ticket)
 	if err != nil {
 		return err
@@ -683,12 +794,12 @@ func (s *CheckInService) SetParent(ctx context.Context, u *user.User, projectNam
 		// A child spec taken out of its parent stays a child: its type is
 		// saved, so it isn't taken for a parent (one with no type)
 		if hadParent && key.Repo == project.RepoSpec {
-			types, err := s.types.FindByUser(ctx, u.ID())
+			_, types, made, err := hierarchy(ctx, s.parents, s.types, u.ID())
 			if err != nil {
 				return err
 			}
 			if _, typed := types[key]; !typed {
-				if err := s.types.Set(ctx, u.ID(), key, worklog.TypeOf(types, before, key)); err != nil {
+				if err := s.types.Set(ctx, u.ID(), key, worklog.TypeOf(types, before, made, key)); err != nil {
 					return err
 				}
 			}
@@ -701,7 +812,7 @@ func (s *CheckInService) SetParent(ctx context.Context, u *user.User, projectNam
 		}
 		return nil
 	}
-	p, err := s.existingSpec(ctx, u, key, parent)
+	p, err := s.existingParent(ctx, u, key, parentRepo, parent)
 	if err != nil {
 		return err
 	}
@@ -745,26 +856,27 @@ func (s *CheckInService) leftParent(ctx context.Context, u *user.User, parent wo
 	return s.types.SetMadeParent(ctx, u.ID(), parent, false)
 }
 
-// MakeParent makes a child spec ticket a parent, as dragging it out of any
-// parent does: it leaves its parent, and its type (kept for if it's dragged
-// back) and steps are put aside, so tickets can go under it.
+// MakeParent makes a child ticket (spec, backend or web) a parent, as
+// dragging it out of any parent does: it leaves its parent, and its type
+// (kept for if it's dragged back) and steps are put aside, so tickets can go
+// under it.
 func (s *CheckInService) MakeParent(ctx context.Context, u *user.User, projectName, repo, ticket string) error {
 	key, err := worklog.ParseTicketKey(projectName, repo, ticket)
 	if err != nil {
 		return err
 	}
-	if key.Repo != project.RepoSpec {
-		return fmt.Errorf("%w: only a spec ticket can be a parent", worklog.ErrInvalid)
+	if !key.Repo.HasParent() {
+		return fmt.Errorf("%w: only a SPinno ticket can be a parent", worklog.ErrInvalid)
 	}
-	parents, types, err := hierarchy(ctx, s.parents, s.types, u.ID())
+	parents, types, made, err := hierarchy(ctx, s.parents, s.types, u.ID())
 	if err != nil {
 		return err
 	}
-	if worklog.IsParentLevel(key, parents, types) {
+	if worklog.IsParentLevel(key, parents, types, made) {
 		return fmt.Errorf("%w: #%s is a parent ticket already", worklog.ErrInvalid, key.Number)
 	}
 	// Saved, so it comes back if it's made a child again
-	if err := s.types.Set(ctx, u.ID(), key, worklog.TypeOf(types, parents, key)); err != nil {
+	if err := s.types.Set(ctx, u.ID(), key, worklog.TypeOf(types, parents, made, key)); err != nil {
 		return err
 	}
 	if err := s.parents.Set(ctx, u.ID(), key, nil); err != nil {
@@ -794,16 +906,12 @@ func (s *CheckInService) MakeChild(ctx context.Context, u *user.User, projectNam
 // one; a parent made by dragging becomes a child again, with its type back,
 // as long as nothing is under it; a parent added as one can't.
 func (s *CheckInService) becomeChild(ctx context.Context, u *user.User, key worklog.TicketKey) error {
-	parents, types, err := hierarchy(ctx, s.parents, s.types, u.ID())
+	parents, types, made, err := hierarchy(ctx, s.parents, s.types, u.ID())
 	if err != nil {
 		return err
 	}
-	if !worklog.IsParentLevel(key, parents, types) {
+	if !worklog.IsParentLevel(key, parents, types, made) {
 		return nil
-	}
-	made, err := s.types.FindMadeParents(ctx, u.ID())
-	if err != nil {
-		return err
 	}
 	if !made[key] {
 		return fmt.Errorf("%w: #%s was added as a parent ticket, so it can't become a child", worklog.ErrInvalid, key.Number)
@@ -816,31 +924,17 @@ func (s *CheckInService) becomeChild(ctx context.Context, u *user.User, key work
 	return s.types.SetMadeParent(ctx, u.ID(), key, false)
 }
 
-// ownProject refuses a new ticket outside the user's project, the team they
-// chose at signup: a BlackBox member's tickets are BlackBox tickets, a
-// SPinno member's SPinno ones. A ticket they already have in the other
-// project (from before) can still be worked on.
-func ownProject(ctx context.Context, checkIns worklog.Repository, planned worklog.PlannedTicketRepository, u *user.User, key worklog.TicketKey) error {
-	if key.Project == u.Team() {
-		return nil
-	}
-	if in, err := inTimeline(ctx, checkIns, planned, u.ID(), key); err != nil || in {
-		return err
-	}
-	return fmt.Errorf("%w: your project is %s, so your tickets are %s tickets", worklog.ErrInvalid, u.Team(), u.Team())
-}
-
 // noParentTime refuses time on a parent ticket: it takes none of its own,
 // its time is the tickets' under it.
 func noParentTime(ctx context.Context, parents worklog.ParentRepository, types worklog.TypeRepository, userID user.ID, key worklog.TicketKey) error {
-	if key.Repo != project.RepoSpec {
+	if !key.Repo.HasParent() {
 		return nil
 	}
-	under, chosen, err := hierarchy(ctx, parents, types, userID)
+	under, chosen, made, err := hierarchy(ctx, parents, types, userID)
 	if err != nil {
 		return err
 	}
-	if worklog.IsParentLevel(key, under, chosen) {
+	if worklog.IsParentLevel(key, under, chosen, made) {
 		return fmt.Errorf("%w: #%s is a parent ticket, so it takes no time of its own: log it on the tickets under it", worklog.ErrInvalid, key.Number)
 	}
 	return nil
@@ -866,14 +960,14 @@ func (s *CheckInService) noParentHours(ctx context.Context, u *user.User, cmd Ti
 // only under a parent ticket, and a parent ticket (child, when given) can't
 // go under another parent.
 func (s *CheckInService) twoLevels(ctx context.Context, u *user.User, child *worklog.TicketKey, parent worklog.TicketKey) error {
-	parents, types, err := hierarchy(ctx, s.parents, s.types, u.ID())
+	parents, types, made, err := hierarchy(ctx, s.parents, s.types, u.ID())
 	if err != nil {
 		return err
 	}
-	if _, under := parents[parent]; under || !worklog.IsParentLevel(parent, parents, types) {
+	if _, under := parents[parent]; under || !worklog.IsParentLevel(parent, parents, types, made) {
 		return fmt.Errorf("%w: #%s is a child ticket, not a parent, so tickets can't go under it", worklog.ErrInvalid, parent.Number)
 	}
-	if child != nil && worklog.IsParentLevel(*child, parents, types) {
+	if child != nil && worklog.IsParentLevel(*child, parents, types, made) {
 		return fmt.Errorf("%w: #%s is a parent ticket, so it can't go under another parent", worklog.ErrInvalid, child.Number)
 	}
 	return nil
@@ -934,24 +1028,25 @@ func (s *CheckInService) DeleteRound(ctx context.Context, u *user.User, projectN
 	return nil
 }
 
-// existingSpec is the spec ticket (by number) a backend or web ticket is to
-// go under, which must already be in the user's timeline: time logged on it,
-// or added without time. A ticket can't sit under a spec that isn't there.
-func (s *CheckInService) existingSpec(ctx context.Context, u *user.User, child worklog.TicketKey, number string) (worklog.TicketKey, error) {
-	spec, err := worklog.SpecParent(child, number)
+// existingParent is the parent ticket (by repo, "" for spec, and number) a
+// SPinno ticket is to go under, which must already be in the user's
+// timeline: time logged on it, or added without time. A ticket can't sit
+// under a parent that isn't there.
+func (s *CheckInService) existingParent(ctx context.Context, u *user.User, child worklog.TicketKey, repo, number string) (worklog.TicketKey, error) {
+	parent, err := worklog.ParentOf(child, repo, number)
 	if err != nil {
 		return worklog.TicketKey{}, err
 	}
-	if in, err := inTimeline(ctx, s.checkIns, s.planned, u.ID(), spec); err != nil {
+	if in, err := inTimeline(ctx, s.checkIns, s.planned, u.ID(), parent); err != nil {
 		return worklog.TicketKey{}, err
 	} else if in {
-		return spec, nil
+		return parent, nil
 	}
-	return worklog.TicketKey{}, fmt.Errorf("%w: parent #%s isn't in your timeline yet: add that parent ticket first", worklog.ErrInvalid, spec.Number)
+	return worklog.TicketKey{}, fmt.Errorf("%w: parent %s isn't in your timeline yet: add that parent ticket first", worklog.ErrInvalid, parent)
 }
 
-// notUnderItself refuses to put a spec ticket under one of the specs below
-// it, which would make a loop.
+// notUnderItself refuses to put a ticket under one of the tickets below it,
+// which would make a loop.
 func (s *CheckInService) notUnderItself(ctx context.Context, u *user.User, child, parent worklog.TicketKey) error {
 	parents, err := s.parents.FindByUser(ctx, u.ID())
 	if err != nil {
@@ -959,7 +1054,7 @@ func (s *CheckInService) notUnderItself(ctx context.Context, u *user.User, child
 	}
 	for _, above := range worklog.Ancestors(parent, parents) {
 		if above == child {
-			return fmt.Errorf("%w: Spec #%s is under Spec #%s already, so #%s can't go under it", worklog.ErrInvalid, parent.Number, child.Number, child.Number)
+			return fmt.Errorf("%w: %s is under %s already, so %s can't go under it", worklog.ErrInvalid, parent, child, child)
 		}
 	}
 	return nil
@@ -969,9 +1064,6 @@ func (s *CheckInService) Create(ctx context.Context, u *user.User, cmd CheckInCo
 	now := time.Now()
 	entry, err := cmd.entry(now)
 	if err != nil {
-		return nil, err
-	}
-	if err := ownProject(ctx, s.checkIns, s.planned, u, entry.Ticket); err != nil {
 		return nil, err
 	}
 	if err := noParentTime(ctx, s.parents, s.types, u.ID(), entry.Ticket); err != nil {
@@ -993,11 +1085,8 @@ func (s *CheckInService) Create(ctx context.Context, u *user.User, cmd CheckInCo
 
 // CreateMany saves one check-in per phase that has hours, all or none.
 func (s *CheckInService) CreateMany(ctx context.Context, u *user.User, cmd TicketWorkCommand) ([]*worklog.CheckIn, error) {
-	key, err := worklog.ParseTicketKey(cmd.Project, cmd.Repo, cmd.Ticket)
-	if err != nil {
-		return nil, err
-	}
-	if err := ownProject(ctx, s.checkIns, s.planned, u, key); err != nil {
+	// A bad ticket is refused before anything else is checked
+	if _, err := worklog.ParseTicketKey(cmd.Project, cmd.Repo, cmd.Ticket); err != nil {
 		return nil, err
 	}
 	dates, hasDates, err := cmd.ticketDates(u.ID())
@@ -1063,9 +1152,6 @@ func (s *CheckInService) CreateMany(ctx context.Context, u *user.User, cmd Ticke
 func (s *CheckInService) SetTotals(ctx context.Context, u *user.User, cmd TicketWorkCommand) ([]*worklog.CheckIn, error) {
 	key, err := worklog.ParseTicketKey(cmd.Project, cmd.Repo, cmd.Ticket)
 	if err != nil {
-		return nil, err
-	}
-	if err := ownProject(ctx, s.checkIns, s.planned, u, key); err != nil {
 		return nil, err
 	}
 	// A parent's details can be saved, but not time
@@ -1296,9 +1382,6 @@ func (s *CheckInService) Update(ctx context.Context, u *user.User, id string, cm
 	}
 	entry, err := cmd.entry(time.Now())
 	if err != nil {
-		return nil, err
-	}
-	if err := ownProject(ctx, s.checkIns, s.planned, u, entry.Ticket); err != nil {
 		return nil, err
 	}
 	if err := noParentTime(ctx, s.parents, s.types, u.ID(), entry.Ticket); err != nil {

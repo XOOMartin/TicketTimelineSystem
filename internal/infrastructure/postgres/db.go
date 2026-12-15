@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS sessions (
 	user_id    TEXT NOT NULL REFERENCES users (id),
 	expires_at TEXT NOT NULL
 );
+-- Ending an account's sessions (deleting it) finds them by user
+CREATE INDEX IF NOT EXISTS sessions_user ON sessions (user_id);
 
 CREATE TABLE IF NOT EXISTS checkins (
 	id         TEXT PRIMARY KEY,
@@ -106,20 +108,22 @@ CREATE TABLE IF NOT EXISTS ticket_types (
 	repo        TEXT NOT NULL,
 	ticket      TEXT NOT NULL,
 	type        TEXT NOT NULL,
-	made_parent BOOLEAN NOT NULL DEFAULT FALSE, -- a child spec made a parent by dragging
+	made_parent BOOLEAN NOT NULL DEFAULT FALSE, -- a child ticket made a parent by dragging
 	PRIMARY KEY (user_id, project, repo, ticket)
 );
 
--- The spec ticket each SPinno backend or web ticket sits under, per user;
--- no row: none chosen.
+-- The parent ticket each SPinno ticket sits under, per user; no row: none
+-- chosen.
 CREATE TABLE IF NOT EXISTS ticket_parents (
 	user_id TEXT NOT NULL REFERENCES users (id),
 	project TEXT NOT NULL,
 	repo    TEXT NOT NULL,
 	ticket  TEXT NOT NULL,
-	parent  TEXT NOT NULL, -- the spec ticket's number
+	parent  TEXT NOT NULL, -- the parent ticket's number
 	PRIMARY KEY (user_id, project, repo, ticket)
 );
+-- The parent's repo: any SPinno ticket can be a parent, not just a spec
+ALTER TABLE ticket_parents ADD COLUMN IF NOT EXISTS parent_repo TEXT NOT NULL DEFAULT 'spec';
 
 -- The timer each user has running, if any: one phase of one ticket.
 CREATE TABLE IF NOT EXISTS timers (
@@ -162,12 +166,54 @@ CREATE TABLE IF NOT EXISTS reports (
 -- one-per-start-day rule.)
 ALTER TABLE reports DROP CONSTRAINT IF EXISTS reports_kind_first_day_key;
 CREATE UNIQUE INDEX IF NOT EXISTS reports_kind_period ON reports (kind, first_day, last_day);
+
+-- When each user was last on the site, for the admins' Team activity
+CREATE TABLE IF NOT EXISTS user_presence (
+	user_id      TEXT PRIMARY KEY REFERENCES users (id),
+	last_seen_at TEXT NOT NULL,                 -- UTC, timeLayout
+	has_left     BOOLEAN NOT NULL DEFAULT FALSE -- closed the site since
+);
+
+-- The ticket types whose steps an admin changed (Maintenance); a type not
+-- here keeps its built-in steps
+CREATE TABLE IF NOT EXISTS ticket_workflows (
+	ticket_type TEXT PRIMARY KEY,
+	steps       TEXT NOT NULL, -- JSON: {"first": [...], "again": [...]}
+	updated_at  TEXT NOT NULL  -- UTC, timeLayout
+);
+
+-- The ticket types as admins set them up (Maintenance), in order: the
+-- built-in four (maybe renamed) then the ones added; empty for the built-in
+-- four as they came
+CREATE TABLE IF NOT EXISTS ticket_type_settings (
+	type       TEXT PRIMARY KEY,
+	position   INTEGER NOT NULL,
+	label      TEXT NOT NULL,
+	repos      TEXT NOT NULL, -- comma-separated, e.g. 'backend,web'
+	updated_at TEXT NOT NULL  -- UTC, timeLayout
+);
+
+-- The table's phase columns as an admin set them up (Maintenance), in
+-- order; empty for the built-in six
+CREATE TABLE IF NOT EXISTS ticket_phases (
+	phase       TEXT PRIMARY KEY,
+	position    INTEGER NOT NULL,
+	label       TEXT NOT NULL,
+	short_label TEXT NOT NULL,
+	hint        TEXT NOT NULL,
+	color       TEXT NOT NULL,
+	updated_at  TEXT NOT NULL -- UTC, timeLayout
+);
+-- The ticket types (and 'blackbox') that don't use the phase,
+-- comma-separated; '' for every type
+ALTER TABLE ticket_phases ADD COLUMN IF NOT EXISTS hidden_for TEXT NOT NULL DEFAULT '';
 `
 
 // Tables lists every table, parents before the tables that reference them.
 var Tables = []string{
 	"users", "sessions", "checkins", "ticket_dates", "planned_tickets",
 	"ticket_progress", "ticket_types", "ticket_parents", "timers", "imports", "reports",
+	"user_presence", "ticket_workflows", "ticket_phases", "ticket_type_settings",
 }
 
 // Open connects to the database at dsn (a postgres:// URL or key=value

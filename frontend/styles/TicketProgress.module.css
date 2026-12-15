@@ -233,6 +233,30 @@
   color: var(--text);
 }
 
+/* Under a running timer until its first minute: highlighted, since ending
+   it sooner records nothing */
+.minimumNote {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, transparent);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--amber) 14%, transparent);
+  color: var(--text);
+  font-size: 0.85rem;
+}
+
+.minimumNote svg {
+  flex: none;
+  color: var(--amber);
+}
+
+.minimumNote strong {
+  color: var(--amber);
+}
+
 .timerButtons {
   display: flex;
   gap: 8px;

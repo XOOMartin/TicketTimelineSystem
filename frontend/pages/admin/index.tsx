@@ -13,8 +13,9 @@ import useAdminOverview from 'hooks/useAdminOverview'
 import useAuth from 'hooks/useAuth'
 import useOptions from 'hooks/useOptions'
 import { STATUS_COLORS, SUBMISSION_COLORS } from 'lib/colors'
-import { formatDateTime, formatDay, formatHours } from 'lib/dates'
+import { formatDateTime, formatDay, formatShortHours, mondayOf, toDay } from 'lib/dates'
 import { REPORT_KIND_LABELS, reportDays } from 'lib/reports'
+import { memberTimelineHref } from 'lib/tickets'
 
 import styles from 'styles/Dashboard.module.css'
 
@@ -43,14 +44,20 @@ export default function AdminDashboard() {
         m.submission === 'missing'
           ? `${m.user.team} · nothing logged yet`
           : `${m.user.team} · no check-ins ${m.activity.missedDays.map(formatDay).join(', ')}`,
-      aside: `${formatHours(m.activity.hours)}/${formatHours(m.activity.expectedHours)} h`,
+      aside: `${formatShortHours(m.activity.hours)} / ${formatShortHours(m.activity.expectedHours)}`,
+      // Their tickets, in the week shown
+      href: memberTimelineHref(m.user.id, week),
     }))
 
+  // Clicking a ticket opens it in its member's timeline, in the week shown
   const stuckItems: ListCardItem[] = stuck.map((t) => ({
     key: t.ticketKey,
     color: STATUS_COLORS[t.status],
     primary: `${t.ticketKey} · ${t.title}`,
     secondary: `${statusLabel(t.status)} · ${t.assignees.join(', ')}${t.note ? ` — ${t.note}` : ''}`,
+    // A ticket shared by several opens in the first one's; the table below
+    // links each of them
+    href: t.assigneeIds?.[0] ? memberTimelineHref(t.assigneeIds[0], week, t.ticketKey) : undefined,
   }))
 
   const reportItems: ListCardItem[] = reports.map((r) => ({
@@ -97,8 +104,8 @@ export default function AdminDashboard() {
               icon="clock"
               color="var(--blue)"
               label="Hours logged"
-              value={`${formatHours(hours)} h`}
-              hint={`of ${formatHours(expected)} h expected so far`}
+              value={formatShortHours(hours)}
+              hint={`of ${formatShortHours(expected)} expected so far`}
               progress={expected > 0 ? hours / expected : undefined}
             />
             <StatTile
@@ -112,7 +119,15 @@ export default function AdminDashboard() {
           </div>
 
           {/* Who is working right now, and on what */}
-          <TeamActivity currentUserId={user?.id} />
+          <TeamActivity
+            currentUserId={user?.id}
+            // A name opens their tickets, in the week shown
+            memberHref={(m) => memberTimelineHref(m.id, week)}
+            // In the week they worked on it (this week while timing it)
+            ticketHref={(m, on, at) =>
+              memberTimelineHref(m.id, mondayOf(at ? toDay(new Date(at)) : toDay(new Date())), on.ticketKey)
+            }
+          />
 
           <div className={styles.lists}>
             <ListCard
@@ -136,10 +151,19 @@ export default function AdminDashboard() {
           </div>
 
           <SectionHeader title="Teams" />
-          <TeamBreakdown projects={overview?.projects ?? []} members={people} />
+          <TeamBreakdown
+            projects={overview?.projects ?? []}
+            members={people}
+            memberHref={(m) => memberTimelineHref(m.user.id, week)}
+          />
 
           <SectionHeader id="tickets" title="Tickets this week" count={tickets.length} />
-          <TicketTable rows={tickets} periodLabel="This week" showAssignees />
+          <TicketTable
+            rows={tickets}
+            periodLabel="This week"
+            showAssignees
+            assigneeHref={(t, id) => memberTimelineHref(id, week, t.ticketKey)}
+          />
         </>
       )}
     </PageLayout>

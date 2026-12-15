@@ -33,27 +33,4 @@
   border-radius: 2px;
 }
 
-/* One colour per phase, in workflow order */
-.investigation {
-  background: #8f7cf8;
-}
-
-.confirmation {
-  background: #ef4f8b;
-}
-
-.planning {
-  background: #f6a75c;
-}
-
-.coding {
-  background: #5b9dff;
-}
-
-.testing {
-  background: #3ccf91;
-}
-
-.review {
-  background: #a0a6c0;
-}
+/* Each segment's and dot's colour is the phase's, set inline (lib/colors) */

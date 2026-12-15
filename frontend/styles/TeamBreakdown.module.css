@@ -52,6 +52,18 @@
   text-overflow: ellipsis;
 }
 
+/* A name that opens their tickets */
+.nameLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.nameLink:hover,
+.nameLink:focus-visible {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
 .dot {
   flex: none;
   width: 8px;

@@ -2,7 +2,7 @@ import Badge from 'components/atoms/Badge'
 import Button from 'components/atoms/Button'
 import FormActions from 'components/molecules/FormActions'
 import useOptions from 'hooks/useOptions'
-import { formatDateTime, formatDay, formatHours } from 'lib/dates'
+import { formatDateTime, formatDay, formatShortHours } from 'lib/dates'
 import { plural } from 'lib/text'
 import { SheetImport } from 'types/worklog'
 
@@ -53,7 +53,7 @@ export default function ImportPreview(props: Props) {
                   <td>{c?.title}</td>
                   <td>{c && phaseLabel(c.phase)}</td>
                   <td>{c && <Badge value={c.status}>{statusLabel(c.status)}</Badge>}</td>
-                  <td className={styles.num}>{c && formatHours(c.hours)}</td>
+                  <td className={styles.num}>{c && formatShortHours(c.hours)}</td>
                   <td>
                     {row.error ? (
                       <Badge value="blocked">{row.error}</Badge>

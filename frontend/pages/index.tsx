@@ -23,7 +23,7 @@ export default function Dashboard() {
         <>
           <WeekPicker week={week} onChange={setWeek} />
           {/* Opens My timeline's own Input timeline, in the same week */}
-          <LinkButton href={`/timeline?week=${week}&input=1`} variant="primary">
+          <LinkButton href={`/timeline?week=${week}&input=1&from=dashboard`} variant="primary">
             <Icon name="plus" size={16} />
             Input timeline
           </LinkButton>

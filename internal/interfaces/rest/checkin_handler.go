@@ -2,24 +2,30 @@ package rest
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gorilla/mux"
 
 	"crud_app/internal/application"
 	"crud_app/internal/domain/calendar"
+	"crud_app/internal/domain/worklog"
 	"crud_app/internal/interfaces/excel"
 )
 
 // CheckInHandler serves a member's own check-ins.
 type CheckInHandler struct {
 	checkIns *application.CheckInService
+	// For a step finished while its timer runs: ending the timer goes in the
+	// same request as the result
+	timers *application.TimerService
 }
 
-func NewCheckInHandler(checkIns *application.CheckInService) *CheckInHandler {
-	return &CheckInHandler{checkIns: checkIns}
+func NewCheckInHandler(checkIns *application.CheckInService, timers *application.TimerService) *CheckInHandler {
+	return &CheckInHandler{checkIns: checkIns, timers: timers}
 }
 
 // Register expects r to already require a logged-in user.
@@ -51,7 +57,14 @@ func RegisterPublic(r *mux.Router) {
 
 func (h *CheckInHandler) week(w http.ResponseWriter, r *http.Request) {
 	u := currentUser(r)
-	week, err := h.checkIns.Week(r.Context(), u, dayParam(r, "week"))
+	var week *application.MyWeek
+	var err error
+	// week=all: every ticket in the user's timeline, not one week's
+	if r.URL.Query().Get("week") == "all" {
+		week, err = h.checkIns.AllTime(r.Context(), u, time.Now())
+	} else {
+		week, err = h.checkIns.Week(r.Context(), u, dayParam(r, "week"))
+	}
 	if err != nil {
 		writeError(w, err)
 		return
@@ -113,12 +126,13 @@ func (h *CheckInHandler) addTicket(w http.ResponseWriter, r *http.Request) {
 	}
 	vars := mux.Vars(r)
 	_, err := h.checkIns.AddTicket(r.Context(), currentUser(r), application.AddTicketCommand{
-		Project: vars["project"],
-		Repo:    repoParam(r),
-		Ticket:  vars["ticket"],
-		Title:   req.Title,
-		Parent:  req.Parent,
-		Type:    req.Type,
+		Project:    vars["project"],
+		Repo:       repoParam(r),
+		Ticket:     vars["ticket"],
+		Title:      req.Title,
+		Parent:     req.Parent,
+		ParentRepo: req.ParentRepo,
+		Type:       req.Type,
 	})
 	if err != nil {
 		writeError(w, err)
@@ -137,21 +151,21 @@ func (h *CheckInHandler) deleteTicket(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// setParent moves a SPinno backend or web ticket under a spec ticket.
+// setParent moves a SPinno ticket under a parent ticket.
 func (h *CheckInHandler) setParent(w http.ResponseWriter, r *http.Request) {
 	var req parentRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
 	vars := mux.Vars(r)
-	if err := h.checkIns.SetParent(r.Context(), currentUser(r), vars["project"], repoParam(r), vars["ticket"], req.Parent); err != nil {
+	if err := h.checkIns.SetParent(r.Context(), currentUser(r), vars["project"], repoParam(r), vars["ticket"], req.ParentRepo, req.Parent); err != nil {
 		writeError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// makeParent makes a child spec ticket a parent (dragged out of any parent)
+// makeParent makes a child ticket a parent (dragged out of any parent)
 func (h *CheckInHandler) makeParent(w http.ResponseWriter, r *http.Request) {
 	vars := mux.Vars(r)
 	if err := h.checkIns.MakeParent(r.Context(), currentUser(r), vars["project"], repoParam(r), vars["ticket"]); err != nil {
@@ -225,6 +239,18 @@ func (h *CheckInHandler) recordOutcome(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
+	// The step's timer ends first, so its time is logged before the result
+	// moves the ticket on, as when the page ended it itself. One request
+	// instead of two: each costs a trip over a slow connection. None running
+	// (it ended elsewhere) is fine.
+	var stopped *application.StoppedTimer
+	if req.StopTimer {
+		var err error
+		if stopped, err = h.timers.Stop(r.Context(), currentUser(r)); err != nil && !errors.Is(err, worklog.ErrNoTimer) {
+			writeError(w, err)
+			return
+		}
+	}
 	vars := mux.Vars(r)
 	err := h.checkIns.RecordOutcome(r.Context(), currentUser(r), vars["project"], repoParam(r), vars["ticket"], application.OutcomeCommand{
 		Step:    req.Step,
@@ -239,7 +265,7 @@ func (h *CheckInHandler) recordOutcome(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	writeJSON(w, http.StatusOK, outcomeResponse{Stopped: toStoppedTimerResponse(stopped)})
 }
 
 func (h *CheckInHandler) update(w http.ResponseWriter, r *http.Request) {

@@ -119,10 +119,7 @@ func (s *TimerService) Start(ctx context.Context, u *user.User, cmd TimerCommand
 	if err != nil {
 		return nil, nil, err
 	}
-	// Only the user's own project, and a parent ticket takes no time of its own
-	if err := ownProject(ctx, s.checkIns, s.planned, u, key); err != nil {
-		return nil, nil, err
-	}
+	// A parent ticket takes no time of its own
 	if err := noParentTime(ctx, s.parents, s.types, u.ID(), key); err != nil {
 		return nil, nil, err
 	}
@@ -236,25 +233,20 @@ func (s *TimerService) stop(ctx context.Context, userID user.ID, t worklog.Timer
 	}
 
 	if minutes >= 1 {
-		at := t.StartedAt
-		for left := minutes; left > 0; {
-			chunk := min(left, worklog.MaxHours*60)
-			c, err := newCheckIn(ctx, s.checkIns, userID, worklog.SourceApp, worklog.Entry{
-				Ticket:   t.Ticket,
-				Title:    t.Title,
-				Round:    t.Round,
-				Phase:    t.Phase,
-				Status:   worklog.StatusOngoing,
-				Hours:    float64(chunk) / 60,
-				WorkedAt: at,
-			}, end)
-			if err != nil {
-				return restore(err)
-			}
-			result.CheckIns = append(result.CheckIns, c)
-			at = at.Add(time.Duration(chunk) * time.Minute)
-			left -= chunk
+		// One entry for the whole run, however long
+		c, err := newCheckIn(ctx, s.checkIns, userID, worklog.SourceApp, worklog.Entry{
+			Ticket:   t.Ticket,
+			Title:    t.Title,
+			Round:    t.Round,
+			Phase:    t.Phase,
+			Status:   worklog.StatusOngoing,
+			Hours:    float64(minutes) / 60,
+			WorkedAt: t.StartedAt,
+		}, end)
+		if err != nil {
+			return restore(err)
 		}
+		result.CheckIns = append(result.CheckIns, c)
 		if err := saveShifting(ctx, s.checkIns, result.CheckIns); err != nil {
 			return restore(err)
 		}
@@ -292,6 +284,11 @@ func (s *TimerService) advance(ctx context.Context, userID user.ID, t worklog.Ti
 		ticketType, err := s.typeOf(ctx, userID, t.Ticket)
 		if err != nil {
 			return err
+		}
+		// An admin removed the step while it was timed: the ticket stays
+		// put, and its dashboard works out its step from the time logged
+		if _, i := worklog.WorkflowOf(ticketType).Find(t.Round, t.FlowStep); i < 0 {
+			return nil
 		}
 		p, err := worklog.AfterStep(userID, t.Ticket, ticketType, t.Round, t.FlowStep)
 		if err != nil {

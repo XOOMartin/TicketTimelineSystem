@@ -483,6 +483,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A number that opens the ticket (admins) */
+.numberLink {
+  text-decoration: none;
+}
+
+.numberLink:hover,
+.numberLink:focus-visible {
+  text-decoration: underline;
+}
+
 .remarks {
   font-style: normal;
 }
@@ -693,10 +703,10 @@
 }
 
 /* Not enough room for every column (with the timer, every phase, Edit and
-   Delete the table needs about 1270px, measured): one card per ticket, never
-   a sideways scroll. Collapsing the sidebar gives the table that room on a
-   1440px-wide screen. Keep the five 1284px breakpoints below in step. */
-@container sheet (max-width: 1284px) {
+   Delete the table needs about 1270px, measured, or 1109px compact; see the
+   end of the file): one card per ticket, never a sideways scroll. Keep the
+   five 1109px breakpoints below, and the compact range, in step. */
+@container sheet (max-width: 1109px) {
   .sheet thead {
     display: none;
   }
@@ -916,7 +926,7 @@
 
 /* Cards (narrow screens): no columns to keep, and each value has its label
    above it, so the box sits where the value is, at a usable size */
-@container sheet (max-width: 1284px) {
+@container sheet (max-width: 1109px) {
   .cellInput,
   .cellSelect {
     top: auto;
@@ -1020,7 +1030,7 @@
 
 /* The spec number being typed in, inside the quiet line under the title */
 .parentInput {
-  width: 96px;
+  width: 140px;
   height: 22px;
   margin: -2px 0;
   padding: 0 6px;
@@ -1211,7 +1221,7 @@
 }
 
 /* Cards: a ticket under a spec is shaded as one card, not cell by cell */
-@container sheet (max-width: 1284px) {
+@container sheet (max-width: 1109px) {
   .sheet tbody .childRow {
     background: color-mix(in srgb, var(--surface-2) 40%, transparent);
   }
@@ -1229,7 +1239,7 @@
 }
 
 /* Cards have no columns to keep: a closed breakdown's rows just go */
-@container sheet (max-width: 1284px) {
+@container sheet (max-width: 1109px) {
   .sheet tbody .collapsed {
     display: none !important;
   }
@@ -1251,7 +1261,7 @@
 }
 
 /* Cards (narrow screens) vary in height, so there's nothing to match */
-@container sheet (max-width: 1284px) {
+@container sheet (max-width: 1109px) {
   .sheet tbody .fillerRow {
     display: none;
   }
@@ -1328,4 +1338,73 @@
 .parentTag.standAlone {
   background: color-mix(in srgb, var(--orange) 20%, transparent);
   color: var(--orange);
+}
+
+/* Compact: a little short of room for the roomy table (the sidebar open on
+   a 1440px laptop screen), so the cells tighten up instead of turning into
+   cards. Measured in a browser, the table then needs 1109px; below that it's
+   cards. Last in the file, so these win over the rules above. */
+@container sheet (min-width: 1110px) and (max-width: 1284px) {
+  .sheet,
+  .sizer {
+    font-size: 0.85rem;
+  }
+
+  .sheet th,
+  .sheet td {
+    padding-left: 3px;
+    padding-right: 3px;
+  }
+
+  .sheet .groups th {
+    padding-left: 3px;
+    padding-right: 3px;
+  }
+
+  .sheet th:first-child,
+  .sheet td:first-child {
+    padding-left: 12px;
+  }
+
+  .sheet th:last-child,
+  .sheet td:last-child {
+    padding-right: 12px;
+  }
+
+  .start {
+    padding-right: 6px !important;
+  }
+
+  .ticket {
+    min-width: 140px;
+  }
+
+  .pill {
+    min-width: 40px;
+    padding: 3px 5px;
+    font-size: 0.8rem;
+  }
+
+  .actionButtons {
+    gap: 0;
+  }
+
+  .rowAction {
+    width: 26px;
+  }
+}
+
+/* A phase the ticket's type doesn't use: greyed, takes no time */
+.unusedPhase {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--text-muted) 9%, transparent) 6px 7px
+  );
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.unusedPhase .pill {
+  opacity: 0.6;
 }

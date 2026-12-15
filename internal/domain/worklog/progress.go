@@ -3,6 +3,7 @@ package worklog
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"crud_app/internal/domain/user"
 )
@@ -35,10 +36,11 @@ func FinishedProgress(userID user.ID, ticket TicketKey, round int) Progress {
 	return Progress{UserID: userID, Ticket: ticket, Round: round, Finished: true}
 }
 
-// Next is the phase after p in the workflow, or "" after the last.
+// Next is the phase after p in a BlackBox ticket's workflow (its phases, in
+// order), or "" after the last.
 func (p Phase) Next() Phase {
-	phases := Phases()
-	if i := p.order(); i >= 0 && i+1 < len(phases) {
+	phases := PhasesFor(BlackBoxKey)
+	if i := slices.Index(phases, p); i >= 0 && i+1 < len(phases) {
 		return phases[i+1]
 	}
 	return ""

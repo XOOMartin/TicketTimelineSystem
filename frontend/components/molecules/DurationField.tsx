@@ -37,8 +37,6 @@ type Props = {
   label: string
   value: string
   onChange: (value: string) => void
-  // No cap when left out, e.g. for a ticket's total time
-  maxHours?: number
   // A short tag beside the label, e.g. the ticket's current phase
   tag?: string
   placeholder?: string
@@ -56,7 +54,7 @@ type Props = {
 // A time-spent box that reads what people naturally type and echoes it back
 // as "3 h 20 m", or says what's wrong.
 export default function DurationField(props: Props) {
-  const { label, value, onChange, maxHours, tag, placeholder, required = false, inline = false } = props
+  const { label, value, onChange, tag, placeholder, required = false, inline = false } = props
   const { action, status, autoFocus = false } = props
   const inputId = useId()
   const messageId = useId()
@@ -66,12 +64,6 @@ export default function DurationField(props: Props) {
   let isError = false
   if (minutes !== null && Number.isNaN(minutes)) {
     message = 'Try 1h30m, 1:30 or 90m'
-    isError = true
-  } else if (minutes !== null && maxHours !== undefined && minutes > maxHours * 60) {
-    // A bare "30" was most likely meant as minutes
-    message = /^\s*\d+\s*$/.test(value)
-      ? `Over ${maxHours} h — for minutes, type ${value.trim()}m`
-      : `At most ${maxHours} h`
     isError = true
   } else if (minutes && value.trim() !== formatHoursMinutes(minutes / 60)) {
     // Only when it adds something: "1:30" echoes, "1 h 30 m" already says it

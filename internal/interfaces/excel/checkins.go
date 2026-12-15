@@ -88,28 +88,83 @@ func WriteWeek(w io.Writer, u *user.User, week *application.MyWeek) error {
 	return save(f, w)
 }
 
+// listsSheet is a hidden sheet holding dropdown choices too long to write
+// into the dropdown itself.
+const listsSheet = "Lists"
+
+// Excel keeps a dropdown's choices in one comma-separated text of at most
+// this many characters.
+const maxDropListLen = 255
+
 func addDropdowns(f *excelize.File) error {
-	lists := map[string][]string{"C": {}, "F": {}, "G": {}}
+	var projects, phases, statuses []string
 	for _, p := range project.All() {
-		lists["C"] = append(lists["C"], p.String())
+		projects = append(projects, p.String())
 	}
 	for _, p := range worklog.Phases() {
-		lists["F"] = append(lists["F"], p.Label())
+		phases = append(phases, p.Label())
 	}
 	for _, st := range worklog.Statuses() {
-		lists["G"] = append(lists["G"], st.Label())
+		statuses = append(statuses, st.Label())
 	}
-	for col, values := range lists {
+	listCol := 0 // the lists sheet's columns used so far
+	for _, l := range []struct {
+		col    string
+		values []string
+	}{{"C", projects}, {"F", phases}, {"G", statuses}} {
 		dv := excelize.NewDataValidation(true)
-		dv.Sqref = fmt.Sprintf("%s2:%s%d", col, col, dropdownRows)
-		if err := dv.SetDropList(values); err != nil {
-			return err
+		dv.Sqref = fmt.Sprintf("%s2:%s%d", l.col, l.col, dropdownRows)
+		if fitsDropList(l.values) {
+			if err := dv.SetDropList(l.values); err != nil {
+				return err
+			}
+		} else {
+			// Many phases, long names or a comma in one: the dropdown
+			// points at the choices on the lists sheet instead
+			listCol++
+			rng, err := writeList(f, listCol, l.values)
+			if err != nil {
+				return err
+			}
+			dv.SetSqrefDropList(rng)
 		}
 		if err := f.AddDataValidation(CheckInSheet, dv); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// fitsDropList: the choices can be written into a dropdown as they are
+func fitsDropList(values []string) bool {
+	n := len(values) - 1 // the commas
+	for _, v := range values {
+		if strings.Contains(v, ",") {
+			return false
+		}
+		n += len([]rune(v))
+	}
+	return n <= maxDropListLen
+}
+
+// writeList puts the choices down column col of the hidden lists sheet and
+// returns their range, e.g. 'Lists'!$A$1:$A$16.
+func writeList(f *excelize.File, col int, values []string) (string, error) {
+	if idx, _ := f.GetSheetIndex(listsSheet); idx < 0 {
+		if _, err := f.NewSheet(listsSheet); err != nil {
+			return "", err
+		}
+		if err := f.SetSheetVisible(listsSheet, false); err != nil {
+			return "", err
+		}
+	}
+	for i, v := range values {
+		if err := f.SetCellStr(listsSheet, ref(col, i+1), v); err != nil {
+			return "", err
+		}
+	}
+	name := colName(col)
+	return fmt.Sprintf("%s!$%s$1:$%s$%d", quoted(listsSheet), name, name, len(values)), nil
 }
 
 // ReadCheckIns reads the Check-ins sheet of an uploaded workbook. A row that

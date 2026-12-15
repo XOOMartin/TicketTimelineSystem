@@ -16,6 +16,7 @@ import TicketFlowDialog from 'components/organisms/TicketFlowDialog'
 import TicketTimelineSheet from 'components/organisms/TicketTimelineSheet'
 import useAuth from 'hooks/useAuth'
 import useMyWeek from 'hooks/useMyWeek'
+import { ALL_WEEKS } from 'hooks/useWeek'
 import useTimer from 'hooks/useTimer'
 import * as api from 'lib/api'
 import { formatShortHours, mondayOf, today } from 'lib/dates'
@@ -24,13 +25,14 @@ import { TicketRow } from 'types/worklog'
 
 // A ticket just entered in Input timeline, shown in its progress steps until
 // its first time is recorded and it comes back from the server
-function draftRow({ project, repo, ticket, title, parent }: TicketDetails): TicketRow {
+function draftRow({ project, repo, ticket, title, parent, parentRepo }: TicketDetails): TicketRow {
   return {
     project,
     repo,
     ticket,
     ticketKey: ticketKeyOf({ project, repo, ticket }),
     parent,
+    parentRepo,
     title,
     assignees: [],
     phase: '',
@@ -54,7 +56,8 @@ function draftRow({ project, repo, ticket, title, parent }: TicketDetails): Tick
 // the times in a form.
 export default function Timeline() {
   const { user } = useAuth()
-  const myWeek = useMyWeek()
+  // Every ticket to start with; picking a week filters to it
+  const myWeek = useMyWeek({ allWeeks: true })
   const { timer } = useTimer()
   const { week, setWeek, data, isLoading, error, notice, clearNotice } = myWeek
   const {
@@ -127,39 +130,46 @@ export default function Timeline() {
   const startProgress = async (details: TicketDetails) => {
     const key = ticketKeyOf(details)
     const isKnown = data?.tickets.some((t) => t.ticketKey === key)
-    // A SPinno ticket's type decides its steps, so a new one goes in the table
-    // straight away (with its type and parent), and its steps are saved as
-    // it goes; if that fails (e.g. its spec isn't there), the form says why
-    if (details.type && !isKnown) {
-      await addTicket(details, details.title, details.parent, details.type)
+    // A new ticket goes in the table straight away (with its type and
+    // parent), as Not started until time is recorded, and its steps are saved
+    // as it goes; if that fails (e.g. its spec isn't there), the form says why
+    if (!isKnown) {
+      await addTicket(details, details.title, details.parent, details.type, details.parentRepo)
       setEntered({ details, underSpec })
       stopEntering()
-      setWeek(mondayOf(today()))
+      // It shows from this week on, so show this week to see it (all weeks
+      // include it)
+      if (week !== ALL_WEEKS) setWeek(mondayOf(today()))
       setProgressKey(key)
       return
     }
-    // A backend or web ticket's spec goes on straight away, before any time;
-    // if that spec isn't in the timeline, the form stays open and says so
-    if (details.parent) await api.setParent(details, details.parent)
+    // A known ticket's parent goes on straight away; if that parent isn't in
+    // the timeline, the form stays open and says so
+    if (details.parent) await api.setParent(details, details)
     setEntered({ details, underSpec })
     stopEntering()
-    if (!data?.tickets.some((t) => t.ticketKey === key)) {
-      setDraft(draftRow(details))
-      // Its time is recorded today, so show this week to see it arrive
-      setWeek(mondayOf(today()))
-    }
     setProgressKey(key)
   }
 
   // Opened from a ticket on the dashboard, as
   // /timeline?week=2026-11-02&edit=BlackBox%233287: show that week, then open
   // the ticket in the form
-  const { query, isReady, replace } = useRouter()
+  const { query, isReady, replace, back, push } = useRouter()
   const editKey = typeof query.edit === 'string' ? query.edit : null
   const openKey = typeof query.progress === 'string' ? query.progress : null
   const queryWeek = typeof query.week === 'string' ? query.week : null
   const queryRound = typeof query.round === 'string' ? Number(query.round) || null : null
   const queryField = typeof query.field === 'string' ? query.field : undefined
+
+  // Opened from a ticket on My dashboard (from=dashboard): a Back button
+  // leads there. Kept once the query is dropped below.
+  const [isFromDashboard, setIsFromDashboard] = useState(false)
+  useEffect(() => {
+    if (isReady && query.from === 'dashboard') setIsFromDashboard(true)
+  }, [isReady, query.from])
+  // The dashboard is the page before (the query was replaced, not added);
+  // a link opened in a new tab has nothing before it
+  const goBack = () => (window.history.length > 1 ? back() : push('/'))
 
   useEffect(() => {
     if (isReady && queryWeek) setWeek(queryWeek)
@@ -185,7 +195,7 @@ export default function Timeline() {
     // from the timer, on the step being timed
     if (!row && openKey && timer?.ticketKey === openKey) {
       setDraft({
-        ...draftRow({ ...timer, repo: timer.repo ?? '', parent: '', type: '' }),
+        ...draftRow({ ...timer, repo: timer.repo ?? '', parent: '', parentRepo: '', type: '' }),
         step: timer.phase,
         stepRound: timer.round,
       })
@@ -200,9 +210,10 @@ export default function Timeline() {
       title="My timeline"
       heading="My timeline"
       subheading="Your tickets and the time spent on each phase, like your tab in the progress sheet"
+      onBack={isFromDashboard ? goBack : undefined}
       actions={
         <>
-          <WeekPicker week={week} onChange={setWeek} />
+          <WeekPicker week={week} onChange={setWeek} allowAll />
           <Button variant="primary" onClick={() => setIsEntering(true)}>
             <Icon name="plus" size={16} />
             Input timeline
@@ -221,6 +232,7 @@ export default function Timeline() {
             <TicketTimelineSheet
               name={user.name}
               rows={data?.tickets ?? []}
+              allWeeks={week === ALL_WEEKS}
               onEdit={(row, field) => edit(row, null, field)}
               onDelete={setDeleting}
               onEditRound={(row, round, field) => edit(row, round, field)}
@@ -262,11 +274,12 @@ export default function Timeline() {
               defaultProject={user.team}
               knownTickets={data?.tickets ?? []}
               onContinue={startProgress}
-              onAdd={async ({ project, repo, ticket, title, parent, type }) => {
-                await addTicket({ project, repo, ticket }, title, parent, type)
+              onAdd={async ({ project, repo, ticket, title, parent, parentRepo, type }) => {
+                await addTicket({ project, repo, ticket }, title, parent, type, parentRepo)
                 stopEntering()
                 // It shows from this week on, so show this week to see it
-                setWeek(mondayOf(today()))
+                // (all weeks include it)
+                if (week !== ALL_WEEKS) setWeek(mondayOf(today()))
               }}
               onClose={stopEntering}
             />

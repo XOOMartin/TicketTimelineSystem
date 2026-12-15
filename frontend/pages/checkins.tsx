@@ -15,7 +15,7 @@ import CheckInLog from 'components/organisms/CheckInLog'
 import useAuth from 'hooks/useAuth'
 import useMyWeek from 'hooks/useMyWeek'
 import useOptions from 'hooks/useOptions'
-import { formatDateTime, formatHours } from 'lib/dates'
+import { formatDateTime, formatShortHours } from 'lib/dates'
 import { plural } from 'lib/text'
 import { CheckIn } from 'types/worklog'
 
@@ -83,7 +83,7 @@ export default function CheckIns() {
               options={[{ value: '', label: 'All statuses' }, ...(options?.statuses ?? [])]}
             />
             <span className={styles.count}>
-              {plural(shown.length, 'check-in')} · {formatHours(shownHours)} h
+              {plural(shown.length, 'check-in')} · {formatShortHours(shownHours)}
             </span>
           </div>
 
@@ -121,7 +121,7 @@ export default function CheckIns() {
             >
               {error && <Message variant="error">{error}</Message>}
               The <strong>{deleting.ticketKey}</strong> check-in from{' '}
-              <strong>{formatDateTime(deleting.workedAt)}</strong> ({formatHours(deleting.hours)} h) will be removed.
+              <strong>{formatDateTime(deleting.workedAt)}</strong> ({formatShortHours(deleting.hours)}) will be removed.
               This can’t be undone.
             </ConfirmDialog>
           )}

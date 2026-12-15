@@ -1,6 +1,7 @@
 import { useState } from 'react'
 
 import useAsyncAction from 'hooks/useAsyncAction'
+import useAuth from 'hooks/useAuth'
 import useResource from 'hooks/useResource'
 import * as api from 'lib/api'
 import { ReportRange, defaultReportRange, isValidRange } from 'lib/reports'
@@ -10,7 +11,9 @@ import { ReportRange, defaultReportRange, isValidRange } from 'lib/reports'
 // reports, one of which can be opened instead; and Generate, which saves the
 // days picked.
 export default function useReports() {
-  const list = useResource(api.fetchReports, [])
+  const { user } = useAuth()
+  // The saved reports, kept per user so coming back shows them at once
+  const list = useResource(api.fetchReports, [], user ? `reports:${user.id}` : null)
   const [range, setRange] = useState<ReportRange>(() => defaultReportRange('weekly'))
   // A saved report opened from the list; null shows the live preview
   const [selectedId, setSelectedId] = useState<string | null>(null)

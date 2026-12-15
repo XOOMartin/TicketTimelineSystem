@@ -7,59 +7,59 @@ import Modal from 'components/molecules/Modal'
 import SelectField from 'components/molecules/SelectField'
 import ParentTicketOptions from 'components/molecules/ParentTicketOptions'
 import FormActions from 'components/molecules/FormActions'
-import ReadOnlyField from 'components/molecules/ReadOnlyField'
 import useOptions from 'hooks/useOptions'
 import useAsyncAction from 'hooks/useAsyncAction'
 import useTouched from 'hooks/useTouched'
 import {
   hasParentRepo,
+  isParentTicket,
   isTicketNumber,
   parentCandidates,
-  parentNumberOf,
+  parentInputOf,
+  parentLabelOf,
+  parseParentInput,
   parseTicketInput,
   reposOf,
   sameTicket,
-  ticketDigits,
 } from 'lib/tickets'
 import { TicketRow } from 'types/worklog'
 
 import styles from 'styles/Card.module.css'
 
-// repo: SPinno's spec, backend or web ('' for BlackBox); parent: the spec
-// ticket number a backend or web ticket sits under ('' for none); type: a
-// SPinno ticket's type, which decides its steps ('' for BlackBox)
+// repo: SPinno's spec, backend or web ('' for BlackBox); parent: the ticket
+// number a SPinno ticket sits under ('' for none), and parentRepo that
+// ticket's repo; type: a SPinno ticket's type, which decides its steps (''
+// for BlackBox)
 export type TicketDetails = {
   project: string
   repo: string
   ticket: string
   title: string
   parent: string
+  parentRepo: string
   type: string
 }
 
 type Props = {
   defaultProject: string
-  // Adding a ticket under this spec ticket (its + in the table): its project,
-  // and the parent fixed to it (a spec, backend or web ticket)
+  // Adding a ticket under this parent ticket (its + in the table): its
+  // project, and the parent fixed to it (a spec, backend or web ticket)
   underSpec?: TicketRow
   // What was entered before (going back from the progress steps' Previous)
   initial?: TicketDetails
   // Tickets the user already has, offered as suggestions
   knownTickets: TicketRow[]
-  // May save the parent spec first; a failure (no such spec) keeps it open
+  // May save the parent first; a failure (no such parent) keeps it open
   onContinue: (details: TicketDetails) => void | Promise<void>
   // Saves a new ticket straight to the table, with no time and no timer
   onAdd?: (details: TicketDetails) => Promise<void>
   onClose: () => void
 }
 
-// The number in "120", "#120" or "SPinno/spec#120"
-
 // The first part of Input timeline: which ticket. The progress steps come
 // next, the same as when clicking a ticket in the table, or a new ticket can
 // just be added to the table to start later. A project with repos (SPinno)
-// asks which repo too, and a backend or web ticket which spec ticket it sits
-// under.
+// asks which repo too, and a child which parent ticket it sits under.
 export default function TicketDetailsDialog(props: Props) {
   const { defaultProject, underSpec, initial, knownTickets, onContinue, onAdd, onClose } = props
   const { options } = useOptions()
@@ -67,7 +67,11 @@ export default function TicketDetailsDialog(props: Props) {
   const [repo, setRepo] = useState(initial?.repo ?? '')
   const [ticket, setTicket] = useState(initial?.ticket ?? '')
   const [title, setTitle] = useState(initial?.title ?? '')
-  const [parent, setParent] = useState(initial?.parent ?? underSpec?.ticket ?? '')
+  // The parent box as typed: "120" (a spec) or "web#130"
+  const underParent = underSpec ? parentInputOf({ parent: underSpec.ticket, parentRepo: underSpec.repo }) : ''
+  // ...and as titles name it: "#120", "Web #130"
+  const underLabel = underSpec ? parentLabelOf({ parent: underSpec.ticket, parentRepo: underSpec.repo }) : ''
+  const [parent, setParent] = useState(initial ? parentInputOf(initial) : underParent)
   const [type, setType] = useState(initial?.type ?? '')
   // Parent or child, chosen before the repo: a parent ticket is a spec
   // (tickets go under it); a child is a spec, backend or web ticket that
@@ -94,11 +98,18 @@ export default function TicketDetailsDialog(props: Props) {
   const types = isParentLevel ? [] : (options?.ticketTypes[repo] ?? [])
   const shownType = isParentLevel ? '' : known?.type || type || types[0]?.value || ''
   const steps = isParentLevel ? [] : (options?.workflows[shownType]?.first ?? [])
-  // The parent tickets the user has in this project (specs with no type), to
-  // put a ticket under; a child spec can't have tickets under it
+  // The parent tickets the user has in this project, to put a ticket under;
+  // a child can't have tickets under it (until it's made a parent by
+  // dragging one onto it in the table)
   const specs = parentCandidates(knownTickets, project)
-  const childSpec = (n: string) =>
-    knownTickets.find((t) => t.project === project && t.repo === 'spec' && t.ticket === n && Boolean(t.type))
+  const to = parseParentInput(parent)
+  const parentNumber = to.parent
+  const isChildTicket = Boolean(
+    parentNumber &&
+    knownTickets.find(
+      (t) => t.project === project && t.repo === to.parentRepo && t.ticket === parentNumber && !isParentTicket(t),
+    ),
+  )
 
   // A parent ticket is a spec, so choosing it picks the Spec repo
   const changeLevel = (value: string) => {
@@ -115,11 +126,22 @@ export default function TicketDetailsDialog(props: Props) {
   }
   const levelRepos = level === 'parent' ? repos.filter((r) => r.value === 'spec') : repos
 
+  // BlackBox or SPinno (the user's team's to start with): the repo, level,
+  // type and parent are each project's own, so they start over
+  const changeProject = (value: string) => {
+    setProject(value)
+    setRepo('')
+    setLevel('')
+    setType('')
+    setParent('')
+    setError(null)
+  }
+
   const changeRepo = (value: string) => {
     setRepo(value)
     setType('')
     setError(null)
-    if (underSpec) setParent(underSpec.ticket)
+    if (underSpec) setParent(underParent)
     else if (!hasParentRepo({ repo: value })) setParent('')
   }
 
@@ -134,20 +156,19 @@ export default function TicketDetailsDialog(props: Props) {
     const seen = knownTickets.find((t) => sameTicket(t, { project: proj, repo: rep, ticket: number }))
     if (seen) {
       setTitle(seen.title)
-      setParent(seen.parent ?? '')
+      setParent(parentInputOf(seen))
       setLevel(levelFor(rep, seen.parent ?? ''))
     }
   }
 
-  const parentNumber = parentNumberOf(parent)
   let missing = ''
   if (repos.length > 0 && !level) missing = 'Choose whether it’s a parent or a child ticket'
   else if (repos.length > 0 && !repo) missing = `Choose the ${project} repo`
   else if (ticket.trim() === '') missing = 'Enter the ticket number'
   else if (title.trim() === '') missing = 'Add a short title'
   else if (parent.trim() && !isTicketNumber(parentNumber)) missing = 'The parent is a ticket number, like 120'
-  else if (level === 'child' && parentNumber !== '' && childSpec(parentNumber))
-    missing = `#${parentNumber} is a child ticket: tickets go only under a parent`
+  else if (level === 'child' && isChildTicket)
+    missing = `${parentLabelOf(to)} is a child ticket: tickets go only under a parent`
 
   const details = (): TicketDetails => ({
     project,
@@ -155,6 +176,7 @@ export default function TicketDetailsDialog(props: Props) {
     ticket: ticket.trim(),
     title: title.trim(),
     parent: hasParent && level === 'child' ? parentNumber : '',
+    parentRepo: hasParent && level === 'child' ? to.parentRepo : '',
     type: types.length > 0 ? shownType : '',
   })
 
@@ -176,9 +198,10 @@ export default function TicketDetailsDialog(props: Props) {
     await run(async () => onAdd(details()), { stayBusy: true })
   }
 
-  // The parent spec must already be in the timeline; the server has the last
-  // word (a spec from an earlier week isn't in this list)
-  const unknownSpec = hasParent && parentNumber !== '' && !specs.some((t) => t.ticket === parentNumber)
+  // The parent must already be in the timeline; the server has the last word
+  // (a parent from an earlier week isn't in this list)
+  const unknownSpec =
+    hasParent && parentNumber !== '' && !specs.some((t) => t.ticket === parentNumber && t.repo === to.parentRepo)
 
   // Each field's problem, shown beside it once it's been filled in or left
   const { touch, shown } = useTouched()
@@ -187,9 +210,9 @@ export default function TicketDetailsDialog(props: Props) {
     repo: repos.length > 0 && level && !repo ? 'Choose a repo' : '',
     ticket: ticket.trim() === '' ? 'Enter the number' : '',
     title: title.trim() === '' ? 'Add a short title' : '',
-    // Optional for every child: its spec can be set later
+    // Optional for every child: its parent can be set later
     parent:
-      level === 'child' && parentNumber !== '' && childSpec(parentNumber)
+      level === 'child' && isChildTicket
         ? 'A child ticket, not a parent'
         : level === 'child' && unknownSpec
           ? 'Not in your timeline'
@@ -199,9 +222,9 @@ export default function TicketDetailsDialog(props: Props) {
   let hint = missing
   if (error) hint = `Couldn’t save it: ${error}`
   else if (!missing && unknownSpec)
-    hint = childSpec(parentNumber)
-      ? `#${parentNumber} is a child ticket: tickets go only under a parent`
-      : `Parent #${parentNumber} isn’t in this week’s table: it must already be in your timeline`
+    hint = isChildTicket
+      ? `${parentLabelOf(to)} is a child ticket: tickets go only under a parent`
+      : `Parent ${parentLabelOf(to)} isn’t in this week’s table: it must already be in your timeline`
   else if (!missing && parentOnly && known) hint = 'You already have this ticket.'
   else if (!missing && parentOnly) hint = 'A new parent ticket.'
   else if (!missing && isSpec && known) hint = 'You already have this spec ticket; Continue with timer opens its steps.'
@@ -227,21 +250,29 @@ export default function TicketDetailsDialog(props: Props) {
   )
 
   return (
-    <Modal title={underSpec ? `Add a ticket under parent #${underSpec.ticket}` : 'Input timeline'} onClose={onClose}>
+    <Modal title={underSpec ? `Add a ticket under parent ${underLabel}` : 'Input timeline'} onClose={onClose}>
       {/* One fixed size whatever it holds (BlackBox or SPinno, which fields
           show, hints), so the form doesn't jump while it's filled in */}
       <form onSubmit={handleSubmit} className={styles.detailsForm}>
         <p className={`${styles.hint} ${styles.stepHint} ${styles.detailsIntro}`}>
           {underSpec
-            ? `A ticket under “${underSpec.title}”: a backend or web ticket, or a smaller spec. Its time counts toward the spec’s.`
+            ? `A ticket under “${underSpec.title}”: a spec, backend or web ticket. Its time counts toward the parent’s.`
             : repos.length > 0
-              ? 'Parent or child first, then the repo and its details. A parent is a spec ticket; a child sits under one.'
+              ? 'Parent or child first, then the repo and its details. A new parent is a spec ticket; a child sits under a parent.'
               : 'Ticket details first, then time it now or add it to start later.'}
         </p>
         <div className={styles.pairs}>
-          {/* Fixed: the project the user chose at signup (or, going back to
-              a ticket they already have, that ticket's) */}
-          <ReadOnlyField label="Project" value={project} title="Your team’s project" />
+          {/* The user's team's project to start with; under a spec ticket,
+              the spec's */}
+          <SelectField
+            label="Project"
+            value={project}
+            onChange={(e) => changeProject(e.target.value)}
+            options={options?.projects ?? [project]}
+            disabled={Boolean(underSpec)}
+            title={underSpec ? `It goes under parent ${underLabel}, a ${underSpec.project} ticket` : undefined}
+            aria-required
+          />
           {repos.length > 0 ? (
             // SPinno: parent or child first; it decides the repos offered
             <SelectField
@@ -262,10 +293,10 @@ export default function TicketDetailsDialog(props: Props) {
               disabled={Boolean(underSpec) || Boolean(known)}
               title={
                 underSpec
-                  ? `It goes under parent #${underSpec.ticket}`
+                  ? `It goes under parent ${underLabel}`
                   : known
                     ? 'Move it under a parent in its Edit form or in the table'
-                    : 'A parent is a spec ticket that others go under; a child sits under a spec'
+                    : 'A new parent is a spec ticket that others go under; a child sits under a parent'
               }
               data-autofocus
               aria-required
@@ -305,9 +336,9 @@ export default function TicketDetailsDialog(props: Props) {
               aria-required
             />
           )}
-          {/* A child's spec, beside the type; the place stays when there's none.
-              Not shown when adding from a spec's +: the title says which spec
-              it goes under */}
+          {/* A child's parent, beside the type; the place stays when there's
+              none. Not shown when adding from a parent's +: the title says
+              which parent it goes under */}
           {repos.length > 0 &&
             !isParentLevel &&
             (repo && level === 'child' && !underSpec ? (
@@ -315,12 +346,12 @@ export default function TicketDetailsDialog(props: Props) {
                 label="Parent ticket # (optional)"
                 value={parent}
                 onChange={(e) => {
-                  setParent(ticketDigits(e.target.value))
+                  setParent(e.target.value)
                   touch('parent')
                 }}
                 onBlur={() => touch('parent')}
                 error={shown('parent', fieldErrors.parent)}
-                inputMode="numeric"
+                placeholder="120 · web#130"
                 list="details-spec-tickets"
               />
             ) : (

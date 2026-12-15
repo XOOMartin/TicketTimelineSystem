@@ -7,12 +7,20 @@
 }
 
 .header {
+  padding: 18px 20px 14px;
+}
+
+/* The description, the sort beside it, and the counts at the end */
+.headerRow {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 10px 16px;
-  padding: 18px 20px 14px;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 4px;
+}
+
+.headerRow .summary {
+  margin-left: auto;
 }
 
 .heading {
@@ -21,8 +29,15 @@
 }
 
 .subheading {
-  margin: 2px 0 0;
+  margin: 0;
   color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.sort {
+  width: auto;
+  padding-top: 5px;
+  padding-bottom: 5px;
   font-size: 0.85rem;
 }
 
@@ -141,6 +156,18 @@
   white-space: nowrap;
 }
 
+/* A name that opens their tickets (admins) */
+.nameLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.nameLink:hover,
+.nameLink:focus-visible {
+  color: var(--accent-hover);
+  text-decoration: underline;
+}
+
 .youTag {
   padding: 0 6px;
   border-radius: 999px;
@@ -153,6 +180,78 @@
 .team {
   color: var(--text-muted);
   font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+/* Presence (admins): a green dot on the avatar while they're on the site,
+   and "Active now" or when they last were, beside their team */
+.avatarWrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.onlineDot {
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.presence {
+  color: var(--text-muted);
+}
+
+.online {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--green);
+  font-weight: 600;
+}
+
+/* A green circle before "Active now", gently pulsing */
+.presenceDot {
+  position: relative;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--green);
+}
+
+.presenceDot::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: var(--green);
+  animation: presencePulse 2s ease-out infinite;
+}
+
+@keyframes presencePulse {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(2.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .presenceDot::after {
+    animation: none;
+  }
+}
+
+.activeCount {
+  background: color-mix(in srgb, var(--green) 15%, transparent);
+  color: var(--green);
 }
 
 /* Status: a coloured pill with a dot */
@@ -196,6 +295,18 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+}
+
+/* A ticket that opens the member's timeline at it */
+.ticketLink {
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.ticketLink:hover .key,
+.ticketLink:focus-visible .key {
+  text-decoration: underline;
 }
 
 .ticketLine {

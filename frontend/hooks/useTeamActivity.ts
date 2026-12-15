@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 
+import useAuth from 'hooks/useAuth'
 import useResource from 'hooks/useResource'
 import * as api from 'lib/api'
 import { MemberActivity } from 'types/worklog'
@@ -11,7 +12,10 @@ const REFRESH_MS = 30_000
 // (and as soon as the tab is looked at again), as JSON in the background,
 // and the running timers count up in between without asking the server.
 export default function useTeamActivity() {
-  const activity = useResource(api.fetchTeamActivity, [])
+  const { user } = useAuth()
+  // Kept per viewer, so coming back to a dashboard (e.g. its Back button)
+  // shows the team at once, then refreshes it, instead of "Loading…"
+  const activity = useResource(api.fetchTeamActivity, [], user ? `team-activity:${user.id}` : null)
   const { data, reload } = activity
   const [fetchedAt, setFetchedAt] = useState(() => Date.now())
   const [now, setNow] = useState(() => Date.now())

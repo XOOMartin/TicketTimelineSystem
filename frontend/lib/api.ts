@@ -8,6 +8,8 @@ import {
   MyWeek,
   Options,
   OutcomeInput,
+  OutcomeResult,
+  PresenceList,
   Report,
   ReportKind,
   ReportSummary,
@@ -20,9 +22,16 @@ import {
   User,
   UserInput,
   Users,
+  WorkflowInput,
+  TicketTypeInput,
+  PhaseList,
+  PhaseOption,
+  WorkflowList,
+  TypeWorkflow,
 } from 'types/worklog'
 
 import { ApiError, BASE_URL, json, request } from 'lib/http'
+import type { ParentRef } from 'lib/tickets'
 
 export { ApiError }
 
@@ -56,16 +65,17 @@ const timelinePath = ({ project, repo, ticket }: TicketId, sub = '') =>
 export const setTicketTotals = (input: TicketWorkInput) => request<CheckIn[]>(timelinePath(input), json('PUT', input))
 // Removes a timeline row: the user's time on the ticket in every round
 export const deleteTicket = (id: TicketId) => request<void>(timelinePath(id), { method: 'DELETE' })
-// Puts a ticket in the timeline with no time yet, without a timer; a backend
-// or web ticket can go under a spec ticket (its number) straight away
-export const addTicket = (id: TicketId, title: string, parent = '', type = '') =>
-  request<void>(timelinePath(id), json('POST', { title, parent, type }))
+// Puts a ticket in the timeline with no time yet, without a timer; a SPinno
+// ticket can go under a parent ticket (its number and repo) straight away
+export const addTicket = (id: TicketId, title: string, parent = '', type = '', parentRepo = '') =>
+  request<void>(timelinePath(id), json('POST', { title, parent, parentRepo, type }))
 // Changes a SPinno ticket's type, and so its steps
 export const setType = (id: TicketId, type: string) => request<void>(timelinePath(id, '/type'), json('PUT', { type }))
-// Moves a backend or web ticket under a spec ticket (its number), or none
-export const setParent = (id: TicketId, parent: string) =>
-  request<void>(timelinePath(id, '/parent'), json('PUT', { parent }))
-// Makes a child spec ticket a parent (dragged out of any parent)
+// Moves a SPinno ticket under a parent ticket (its number and repo), or none
+export const setParent = (id: TicketId, { parent, parentRepo }: ParentRef) =>
+  request<void>(timelinePath(id, '/parent'), json('PUT', { parent, parentRepo }))
+// Makes a child ticket (spec, backend or web) a parent (dragged out of any
+// parent)
 export const makeParent = (id: TicketId) => request<void>(timelinePath(id, '/make-parent'), { method: 'POST' })
 // Makes a parent made by dragging a child again (dragged out of the parents)
 export const makeChild = (id: TicketId) => request<void>(timelinePath(id, '/make-child'), { method: 'POST' })
@@ -77,7 +87,7 @@ export const setStep = (id: TicketId, step: string, round: number) =>
   request<void>(timelinePath(id, '/step'), json('PUT', { step, round }))
 // Finishes a confirmation or review step
 export const recordOutcome = (id: TicketId, input: OutcomeInput) =>
-  request<void>(timelinePath(id, '/outcome'), json('POST', input))
+  request<OutcomeResult>(timelinePath(id, '/outcome'), json('POST', input))
 export const updateCheckIn = (id: string, input: CheckInInput) =>
   request<CheckIn>(`/checkins/${encodeURIComponent(id)}`, json('PUT', input))
 export const deleteCheckIn = (id: string) => request<void>(`/checkins/${encodeURIComponent(id)}`, { method: 'DELETE' })
@@ -144,6 +154,35 @@ export const openTimer = (fresh = false) => request<CurrentTimer>('/timer/open',
 // the one request a closing page can still send; the server ends the timer
 // unless a page opens again soon, as one does on a reload.
 export const sendTimerClosing = () => navigator.sendBeacon(`${BASE_URL}/timer/closing`)
+
+// Presence, for the admins' Team activity: an open, showing page says the
+// user is on the site every minute, and says when it goes away (a beacon)
+export const sendPresence = () => request<void>('/presence', { method: 'POST' })
+export const sendPresenceLeave = () => navigator.sendBeacon(`${BASE_URL}/presence/leave`)
+// The same as a request, while logging out (the session still works)
+export const leavePresence = () => request<void>('/presence/leave', { method: 'POST' })
+// Who's on the site now, and when the others last were (admins only)
+export const fetchPresence = () => request<PresenceList>('/admin/presence')
+
+// Maintenance: each SPinno ticket type's steps
+const workflowPath = (type: string) => `/admin/workflows/${encodeURIComponent(type)}`
+export const fetchWorkflows = () => request<WorkflowList>('/admin/workflows')
+export const saveWorkflow = (type: string, input: WorkflowInput) =>
+  request<TypeWorkflow>(workflowPath(type), json('PUT', input))
+// Maintenance: the table's phase columns, in order
+export const fetchPhaseSettings = () => request<PhaseList>('/admin/phases')
+export const savePhaseSettings = (phases: PhaseOption[]) => request<PhaseList>('/admin/phases', json('PUT', { phases }))
+// Back to the built-in six
+export const resetPhaseSettings = () => request<PhaseList>('/admin/phases', { method: 'DELETE' })
+// The ticket types themselves
+export const createTicketType = (input: TicketTypeInput) =>
+  request<TypeWorkflow>('/admin/ticket-types', json('POST', input))
+export const updateTicketType = (type: string, input: TicketTypeInput) =>
+  request<TypeWorkflow>(`/admin/ticket-types/${encodeURIComponent(type)}`, json('PUT', input))
+export const deleteTicketType = (type: string) =>
+  request<void>(`/admin/ticket-types/${encodeURIComponent(type)}`, { method: 'DELETE' })
+// Back to the built-in steps
+export const resetWorkflow = (type: string) => request<TypeWorkflow>(workflowPath(type), { method: 'DELETE' })
 // Ends any running timer first, logging its time
 export const startTimer = (input: TimerInput) => request<CurrentTimer>('/timer', json('POST', input))
 export const stopTimer = () => request<StoppedTimer>('/timer/stop', { method: 'POST' })

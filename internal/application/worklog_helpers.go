@@ -37,26 +37,31 @@ func inTimeline(ctx context.Context, checkIns worklog.Repository, planned worklo
 	return false, nil
 }
 
-// hierarchy loads the user's parent links and chosen types together, as
-// working out a ticket's level or type needs both.
-func hierarchy(ctx context.Context, parents worklog.ParentRepository, types worklog.TypeRepository, userID user.ID) (map[worklog.TicketKey]worklog.TicketKey, map[worklog.TicketKey]worklog.TicketType, error) {
+// hierarchy loads the user's parent links, chosen types and the tickets
+// made parents by dragging together, as working out a ticket's level or
+// type needs all three.
+func hierarchy(ctx context.Context, parents worklog.ParentRepository, types worklog.TypeRepository, userID user.ID) (map[worklog.TicketKey]worklog.TicketKey, map[worklog.TicketKey]worklog.TicketType, map[worklog.TicketKey]bool, error) {
 	under, err := parents.FindByUser(ctx, userID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	chosen, err := types.FindByUser(ctx, userID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return under, chosen, nil
+	made, err := types.FindMadeParents(ctx, userID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return under, chosen, made, nil
 }
 
 // typeOfTicket is a ticket's type: chosen, or its repo's default; "" for a
 // parent ticket and outside SPinno.
 func typeOfTicket(ctx context.Context, parents worklog.ParentRepository, types worklog.TypeRepository, userID user.ID, key worklog.TicketKey) (worklog.TicketType, error) {
-	under, chosen, err := hierarchy(ctx, parents, types, userID)
+	under, chosen, made, err := hierarchy(ctx, parents, types, userID)
 	if err != nil {
 		return "", err
 	}
-	return worklog.TypeOf(chosen, under, key), nil
+	return worklog.TypeOf(chosen, under, made, key), nil
 }

@@ -20,6 +20,7 @@ const ADMIN_LINKS: NavLink[] = [
   { href: '/admin/members', label: 'Members', icon: 'users' },
   { href: '/admin/users', label: 'Users', icon: 'account' },
   { href: '/admin/reports', label: 'Reports', icon: 'report' },
+  { href: '/admin/maintenance', label: 'Maintenance', icon: 'wrench' },
 ]
 
 const MEMBER_LINKS: NavLink[] = [
@@ -59,6 +60,8 @@ type Props = {
   subheading?: string
   // Buttons shown at the right of the page header
   actions?: ReactNode
+  // Adds a Back button just left of the heading
+  onBack?: () => void
   // Public pages (login, signup) skip the login check and the sidebar
   isPublic?: boolean
   requireAdmin?: boolean
@@ -66,7 +69,7 @@ type Props = {
 }
 
 export default function PageLayout(props: Props) {
-  const { title, heading, subheading, actions, isPublic = false, requireAdmin = false, children } = props
+  const { title, heading, subheading, actions, onBack, isPublic = false, requireAdmin = false, children } = props
   const { pathname, replace } = useRouter()
   const { user, isLoading, logout } = useAuth()
   const [isNavOpen, setIsNavOpen] = useState(false)
@@ -117,10 +120,21 @@ export default function PageLayout(props: Props) {
     )
   }
 
-  let content = children
+  // Until we know who's logged in, no sidebar or page: someone who isn't
+  // logged in is about to be sent to Log in and shouldn't see the app first
   if (!user) {
-    content = <Message>Loading…</Message>
-  } else if (requireAdmin && user.role !== 'admin') {
+    return (
+      <>
+        {head}
+        <main className={styles.auth}>
+          <Message>Loading…</Message>
+        </main>
+      </>
+    )
+  }
+
+  let content = children
+  if (requireAdmin && user.role !== 'admin') {
     content = <Message variant="error">This page is for admins only.</Message>
   }
 
@@ -229,9 +243,17 @@ export default function PageLayout(props: Props) {
             >
               <Icon name="menu" />
             </Button>
-            <div className={styles.titles}>
-              <h1>{heading}</h1>
-              {subheading && <p className={styles.subheading}>{subheading}</p>}
+            <div className={onBack ? `${styles.titles} ${styles.withBack}` : styles.titles}>
+              {onBack && (
+                <Button variant="outline" className={styles.back} onClick={onBack}>
+                  <Icon name="chevronLeft" size={18} />
+                  Back
+                </Button>
+              )}
+              <div className={styles.headingText}>
+                <h1>{heading}</h1>
+                {subheading && <p className={styles.subheading}>{subheading}</p>}
+              </div>
             </div>
             {user && (
               <div className={styles.actions}>

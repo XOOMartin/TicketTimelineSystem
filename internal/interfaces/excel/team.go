@@ -92,6 +92,93 @@ func paletteOf(p project.Project) palette {
 	return blackBoxPalette
 }
 
+// ---- Column layout ---------------------------------------------------------------
+
+// phaseColumns places a sheet's phase columns: n of them from column first.
+// The columns before them stay put; the ones after move along with how many
+// phases there are.
+type phaseColumns struct {
+	first, n int
+}
+
+// phase is the column of the i-th phase.
+func (c phaseColumns) phase(i int) int { return c.first + i }
+
+// last is the last phase's column.
+func (c phaseColumns) last() int { return c.first + c.n - 1 }
+
+// after is the column k places after the last phase: after(0) is the first
+// column past the phases.
+func (c phaseColumns) after(k int) int { return c.first + c.n + k }
+
+// span is the phase cells of a row, e.g. "G4:L4".
+func (c phaseColumns) span(row int) string {
+	return ref(c.phase(0), row) + ":" + ref(c.last(), row)
+}
+
+// colSpan is the phase columns over rows from to to, e.g. "G4:L500".
+func (c phaseColumns) colSpan(from, to int) string {
+	return ref(c.phase(0), from) + ":" + ref(c.last(), to)
+}
+
+// widths lists the phase columns' widths: the built-in sheet's for the first
+// len(base), extra for any more.
+func (c phaseColumns) widths(base []float64, extra float64) []float64 {
+	widths := make([]float64, c.n)
+	for i := range widths {
+		widths[i] = extra
+		if i < len(base) {
+			widths[i] = base[i]
+		}
+	}
+	return widths
+}
+
+// The Summary: Member, Tickets, Done, the phases (from D), then Total Hours,
+// Avg Hours / Ticket, Total Review-Backs and Avg Review-Backs / Ticket.
+type summaryColumns struct{ phaseColumns }
+
+func (c summaryColumns) totalHours() int { return c.after(0) }
+func (c summaryColumns) avgHours() int   { return c.after(1) }
+func (c summaryColumns) reviews() int    { return c.after(2) }
+func (c summaryColumns) avgReviews() int { return c.after(3) }
+func (c summaryColumns) lastCol() int    { return c.avgReviews() }
+
+// The SPinno timeline: Ticket #, Label, Assignee (C to E), the phases (from
+// F), then Total Hours and Total Review-Backs.
+type spinnoColumns struct{ phaseColumns }
+
+func (c spinnoColumns) totalHours() int { return c.after(0) }
+func (c spinnoColumns) reviews() int    { return c.after(1) }
+
+// A member's tab: the ticket's details (A to F), the phases (from G), then
+// Review-Back Count, Total Hours and Remarks.
+type memberColumns struct{ phaseColumns }
+
+func (c memberColumns) reviews() int    { return c.after(0) }
+func (c memberColumns) totalHours() int { return c.after(1) }
+func (c memberColumns) remarks() int    { return c.after(2) }
+func (c memberColumns) lastCol() int    { return c.remarks() }
+
+// teamLayout is the phases in use and every sheet's columns around them,
+// worked out once per export so all the sheets agree.
+type teamLayout struct {
+	phases  []worklog.Phase
+	summary summaryColumns
+	spinno  spinnoColumns
+	member  memberColumns
+}
+
+func newTeamLayout(phases []worklog.Phase) teamLayout {
+	n := len(phases)
+	return teamLayout{
+		phases:  phases,
+		summary: summaryColumns{phaseColumns{first: 4, n: n}},
+		spinno:  spinnoColumns{phaseColumns{first: 6, n: n}},
+		member:  memberColumns{phaseColumns{first: 7, n: n}},
+	}
+}
+
 // WriteTeamSheet writes the users' timelines as the team sheet. subtitle,
 // shown under the Summary's title, says what it covers ("" for all time).
 func WriteTeamSheet(w io.Writer, members []application.MemberTimeline, subtitle string) error {
@@ -99,24 +186,25 @@ func WriteTeamSheet(w io.Writer, members []application.MemberTimeline, subtitle 
 	st := &styler{f: f, ids: map[cellStyle]int{}}
 	tabs := memberTabNames(members)
 	spinno := spinnoFamilies(members)
+	lay := newTeamLayout(worklog.Phases())
 
-	if err := writeSummary(f, st, members, tabs, subtitle); err != nil {
+	if err := writeSummary(f, st, lay, members, tabs, subtitle); err != nil {
 		return err
 	}
 	if err := writeBlackBoxTasks(f, st, members); err != nil {
 		return err
 	}
-	if err := writeSPinnoTimeline(f, st, members, spinno); err != nil {
+	if err := writeSPinnoTimeline(f, st, lay, members, spinno); err != nil {
 		return err
 	}
 	if err := writeSPinnoTasks(f, st, members, spinno); err != nil {
 		return err
 	}
-	if err := writeGuide(f, st); err != nil {
+	if err := writeGuide(f, st, lay.phases); err != nil {
 		return err
 	}
 	for i, m := range members {
-		if err := writeMemberTab(f, st, tabs[i], m); err != nil {
+		if err := writeMemberTab(f, st, lay, tabs[i], m); err != nil {
 			return err
 		}
 	}
@@ -395,9 +483,10 @@ func ticketNumber(k worklog.TicketKey) any {
 	return k.Number
 }
 
-// isParentTicket: a spec with no type, which tickets go under
+// isParentTicket: a SPinno ticket with no type, which tickets go under: a
+// spec, or a backend or web ticket made a parent by dragging
 func isParentTicket(t report.TicketRow) bool {
-	return t.Ticket.Repo == project.RepoSpec && t.Type == ""
+	return t.Ticket.Repo.HasParent() && t.Type == "" && (t.Ticket.Repo == project.RepoSpec || t.MadeParent)
 }
 
 // byNumber orders ticket numbers as numbers: 99 before 120.
@@ -410,12 +499,16 @@ func byNumber(a, b string) bool {
 
 // ---- Summary -----------------------------------------------------------------
 
-func writeSummary(f *excelize.File, st *styler, members []application.MemberTimeline, tabs []string, subtitle string) error {
+func writeSummary(f *excelize.File, st *styler, lay teamLayout, members []application.MemberTimeline, tabs []string, subtitle string) error {
 	sh := summaryTab
+	cols := lay.summary
+	widths := []float64{32.4, 9, 8}
+	widths = append(widths, cols.widths([]float64{13, 14, 15, 16.7, 10, 15.3}, 15)...)
+	widths = append(widths, 11, 0, 14.6, 14.9)
 	if err := newTab(f, sh); err != nil {
 		return err
 	}
-	if err := setWidths(f, sh, []float64{32.4, 9, 8, 13, 14, 15, 16.7, 10, 15.3, 11, 0, 14.6, 14.9}); err != nil {
+	if err := setWidths(f, sh, widths); err != nil {
 		return err
 	}
 	if err := st.put(sh, "A1", "Team Ticket Timeline — Summary", cellStyle{size: 22, bold: true, color: "212529", vertical: "bottom"}); err != nil {
@@ -439,7 +532,7 @@ func writeSummary(f *excelize.File, st *styler, members []application.MemberTime
 			return err
 		}
 		row++
-		if err := summaryHeader(f, st, row, "Member", pal); err != nil {
+		if err := summaryHeader(f, st, lay, row, "Member", pal); err != nil {
 			return err
 		}
 		row++
@@ -448,7 +541,7 @@ func writeSummary(f *excelize.File, st *styler, members []application.MemberTime
 			if m.User.Team() != p && !hasProject(m, p) {
 				continue
 			}
-			if err := summaryMemberRow(st, row, m.User.ShortName(), quoted(tabs[i]), p, pal.rowFill); err != nil {
+			if err := summaryMemberRow(st, lay, row, m.User.ShortName(), quoted(tabs[i]), p, pal.rowFill); err != nil {
 				return err
 			}
 			rows = append(rows, row)
@@ -464,7 +557,7 @@ func writeSummary(f *excelize.File, st *styler, members []application.MemberTime
 			}
 			return fmt.Sprintf("=SUM(%s:%s)", ref(col, rows[0]), ref(col, rows[len(rows)-1]))
 		}
-		if err := summaryTotalRow(st, row, label, sum, pal); err != nil {
+		if err := summaryTotalRow(st, cols, row, label, sum, pal); err != nil {
 			return err
 		}
 		totals[p] = row
@@ -476,7 +569,7 @@ func writeSummary(f *excelize.File, st *styler, members []application.MemberTime
 		return err
 	}
 	row++
-	if err := summaryHeader(f, st, row, "Project", allPalette); err != nil {
+	if err := summaryHeader(f, st, lay, row, "Project", allPalette); err != nil {
 		return err
 	}
 	row++
@@ -487,12 +580,12 @@ func writeSummary(f *excelize.File, st *styler, members []application.MemberTime
 		if err := st.put(sh, ref(1, row), p.String(), look); err != nil {
 			return err
 		}
-		for col := 2; col <= 13; col++ {
+		for col := 2; col <= cols.lastCol(); col++ {
 			value := fmt.Sprintf("=%s", ref(col, total))
-			if col == 11 || col == 13 {
+			if cols.isRatio(col) {
 				value = ratio(row, col)
 			}
-			if err := st.put(sh, ref(col, row), value, summaryCell(col, cellStyle{color: "000000", fill: "FFFFFF"})); err != nil {
+			if err := st.put(sh, ref(col, row), value, cols.cell(col, cellStyle{color: "000000", fill: "FFFFFF"})); err != nil {
 				return err
 			}
 		}
@@ -500,41 +593,43 @@ func writeSummary(f *excelize.File, st *styler, members []application.MemberTime
 	}
 	last := row - 1
 	sum := func(col int) string { return fmt.Sprintf("=SUM(%s:%s)", ref(col, first), ref(col, last)) }
-	return summaryTotalRow(st, row, "GRAND TOTAL", sum, allPalette)
+	return summaryTotalRow(st, cols, row, "GRAND TOTAL", sum, allPalette)
 }
 
 // summaryHeader: the first column's name, Tickets and Done, the phases,
 // then the totals and averages
-func summaryHeader(f *excelize.File, st *styler, row int, first string, pal palette) error {
+func summaryHeader(f *excelize.File, st *styler, lay teamLayout, row int, first string, pal palette) error {
+	cols := lay.summary
 	names := []string{first, "Tickets", "Done"}
-	for _, ph := range worklog.Phases() {
+	for _, ph := range lay.phases {
 		names = append(names, ph.Label())
 	}
 	names = append(names, "Total Hours", "Avg Hours / Ticket", "Total Review-Backs", "Avg Review-Backs / Ticket")
 	for i, name := range names {
+		col := i + 1
 		fill := pal.header
-		if i >= 3 && i < 3+len(worklog.Phases()) {
+		if col >= cols.phase(0) && col <= cols.last() {
 			fill = pal.phaseHeader
 		}
 		cs := cellStyle{bold: true, color: "FFFFFF", fill: fill, align: "center", wrap: true, border: grey}
-		if err := st.put(summaryTab, ref(i+1, row), name, cs); err != nil {
+		if err := st.put(summaryTab, ref(col, row), name, cs); err != nil {
 			return err
 		}
 	}
 	return f.SetRowHeight(summaryTab, row, 45)
 }
 
-// summaryCell styles a Summary number: counts as whole numbers, hours as
+// cell styles a Summary number: counts as whole numbers, hours as
 // durations, average review-backs to two places.
-func summaryCell(col int, cs cellStyle) cellStyle {
+func (c summaryColumns) cell(col int, cs cellStyle) cellStyle {
 	if !cs.total {
 		cs.border = grey
 	}
 	cs.vertical = "bottom"
 	switch {
-	case col == 2 || col == 3 || col == 12:
+	case col == 2 || col == 3 || col == c.reviews():
 		cs.numFmt = "0"
-	case col == 13:
+	case col == c.avgReviews():
 		cs.numFmt = "0.00"
 	default:
 		cs.numFmt = durationDashFmt
@@ -542,7 +637,13 @@ func summaryCell(col int, cs cellStyle) cellStyle {
 	return cs
 }
 
-// ratio: average hours (column K) or review-backs (column M) per ticket
+// isRatio: the column is an average per ticket, worked out in its own row
+func (c summaryColumns) isRatio(col int) bool {
+	return col == c.avgHours() || col == c.avgReviews()
+}
+
+// ratio: average hours or review-backs per ticket, the column before col
+// over the tickets (column B)
 func ratio(row, col int) string {
 	return fmt.Sprintf("=IF(%s=0,0,%s/%s)", ref(2, row), ref(col-1, row), ref(2, row))
 }
@@ -559,7 +660,8 @@ func hasProject(m application.MemberTimeline, p project.Project) bool {
 
 // summaryMemberRow adds up the member's tickets in project p only, by their
 // tab's Project column, so a ticket counts in its own project's table.
-func summaryMemberRow(st *styler, row int, name, tab string, p project.Project, fill string) error {
+func summaryMemberRow(st *styler, lay teamLayout, row int, name, tab string, p project.Project, fill string) error {
+	cols, tabCols := lay.summary, lay.member
 	// The member's first name, underlined as in the team's sheet. Not a
 	// link to their tab: Google Sheets shows such a link as "#gid=…" in
 	// place of the name.
@@ -577,30 +679,30 @@ func summaryMemberRow(st *styler, row int, name, tab string, p project.Project, 
 		fmt.Sprintf(`=COUNTIF(%s,"%s")`, rng("A"), p),
 		fmt.Sprintf(`=COUNTIFS(%s,"%s",%s,"Done")`, rng("A"), p, rng("D")),
 	}
-	for i := range worklog.Phases() {
-		values = append(values, sumIf(colName(7+i)))
+	for i := range lay.phases {
+		values = append(values, sumIf(colName(tabCols.phase(i))))
 	}
 	values = append(values,
-		fmt.Sprintf("=SUM(%s:%s)", ref(4, row), ref(9, row)),
-		ratio(row, 11),
-		sumIf("M"),
-		ratio(row, 13),
+		"=SUM("+cols.span(row)+")",
+		ratio(row, cols.avgHours()),
+		sumIf(colName(tabCols.reviews())),
+		ratio(row, cols.avgReviews()),
 	)
 	for i, v := range values {
 		col := i + 2
 		// What comes from the member's tab is green; what's worked out here black
 		color := "000000"
-		if col <= 9 || col == 12 {
+		if col <= cols.last() || col == cols.reviews() {
 			color = "008000"
 		}
-		if err := st.put(summaryTab, ref(col, row), v, summaryCell(col, cellStyle{color: color, fill: fill})); err != nil {
+		if err := st.put(summaryTab, ref(col, row), v, cols.cell(col, cellStyle{color: color, fill: fill})); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func summaryTotalRow(st *styler, row int, label string, sum func(col int) string, pal palette) error {
+func summaryTotalRow(st *styler, cols summaryColumns, row int, label string, sum func(col int) string, pal palette) error {
 	look := cellStyle{bold: true, color: pal.totalText, fill: pal.totalFill, total: true, vertical: "bottom"}
 	name := look
 	if pal == allPalette {
@@ -609,12 +711,12 @@ func summaryTotalRow(st *styler, row int, label string, sum func(col int) string
 	if err := st.put(summaryTab, ref(1, row), label, name); err != nil {
 		return err
 	}
-	for col := 2; col <= 13; col++ {
+	for col := 2; col <= cols.lastCol(); col++ {
 		value := sum(col)
-		if col == 11 || col == 13 {
+		if cols.isRatio(col) {
 			value = ratio(row, col)
 		}
-		if err := st.put(summaryTab, ref(col, row), value, summaryCell(col, look)); err != nil {
+		if err := st.put(summaryTab, ref(col, row), value, cols.cell(col, look)); err != nil {
 			return err
 		}
 	}
@@ -662,21 +764,21 @@ func spinnoFamilies(members []application.MemberTimeline) []spinnoFamily {
 			s.parent = s.parent || isParentTicket(t)
 		}
 	}
-	children := map[string][]*spinnoTicket{}
+	children := map[worklog.TicketKey][]*spinnoTicket{}
 	var parents, alone []*spinnoTicket
 	for _, s := range tickets {
+		above, under := s.row.ParentKey()
 		switch {
 		case s.parent:
 			parents = append(parents, s)
-		case s.row.Parent != "":
-			children[s.row.Parent] = append(children[s.row.Parent], s)
+		case under:
+			children[above] = append(children[above], s)
 		default:
 			alone = append(alone, s)
 		}
 	}
 	// A parent only someone else has: its tickets still go under it
-	for number := range children {
-		key := worklog.TicketKey{Project: project.SPinno, Repo: project.RepoSpec, Number: number}
+	for key := range children {
 		if t, ok := tickets[key]; !ok || !t.parent {
 			parents = append(parents, &spinnoTicket{row: report.TicketRow{Ticket: key}, hours: map[worklog.Phase]float64{}, parent: true})
 		}
@@ -697,7 +799,7 @@ func spinnoFamilies(members []application.MemberTimeline) []spinnoFamily {
 		families = append(families, spinnoFamily{kids: []*spinnoTicket{s}})
 	}
 	for _, p := range parents {
-		kids := children[p.row.Ticket.Number]
+		kids := children[p.row.Ticket]
 		order(kids)
 		families = append(families, spinnoFamily{parent: p, kids: kids})
 	}
@@ -728,12 +830,16 @@ func spinnoNames(members []application.MemberTimeline) []string {
 
 // ---- SPinno Ticket Timeline ----------------------------------------------------
 
-func writeSPinnoTimeline(f *excelize.File, st *styler, members []application.MemberTimeline, families []spinnoFamily) error {
+func writeSPinnoTimeline(f *excelize.File, st *styler, lay teamLayout, members []application.MemberTimeline, families []spinnoFamily) error {
 	sh := spinnoTab
+	cols := lay.spinno
+	widths := []float64{32.4, 14, 0, 9, 3.4}
+	widths = append(widths, cols.widths([]float64{18, 16.7, 15.4, 19.1, 11, 18.9}, 16.7)...)
+	widths = append(widths, 14.6)
 	if err := newTab(f, sh); err != nil {
 		return err
 	}
-	if err := setWidths(f, sh, []float64{32.4, 14, 0, 9, 3.4, 18, 16.7, 15.4, 19.1, 11, 18.9, 14.6}); err != nil {
+	if err := setWidths(f, sh, widths); err != nil {
 		return err
 	}
 	if err := st.put(sh, "A1", "Team Ticket Timeline — Summary", cellStyle{size: 22, bold: true, color: "212529", vertical: "bottom"}); err != nil {
@@ -762,15 +868,15 @@ func writeSPinnoTimeline(f *excelize.File, st *styler, members []application.Mem
 	if err := st.merge(sh, 4, 3, 5, "Assignee", head("3DB9C1")); err != nil {
 		return err
 	}
-	for i, ph := range worklog.Phases() {
-		if err := st.put(sh, ref(6+i, 4), ph.Label(), head("2B8A90")); err != nil {
+	for i, ph := range lay.phases {
+		if err := st.put(sh, ref(cols.phase(i), 4), ph.Label(), head("2B8A90")); err != nil {
 			return err
 		}
 	}
-	if err := st.put(sh, "L4", "Total Hours", head("3DB9C1")); err != nil {
+	if err := st.put(sh, ref(cols.totalHours(), 4), "Total Hours", head("3DB9C1")); err != nil {
 		return err
 	}
-	if err := st.put(sh, "M4", "Total Review-Backs", head("3DB9C1")); err != nil {
+	if err := st.put(sh, ref(cols.reviews(), 4), "Total Review-Backs", head("3DB9C1")); err != nil {
 		return err
 	}
 	if err := f.SetRowHeight(sh, 4, 45); err != nil {
@@ -782,14 +888,14 @@ func writeSPinnoTimeline(f *excelize.File, st *styler, members []application.Mem
 	var parentRows, childRows []string
 	for _, fam := range families {
 		if fam.parent != nil {
-			if err := spinnoParentRow(st, row, fam.parent, len(fam.kids)); err != nil {
+			if err := spinnoParentRow(st, lay, row, fam.parent, len(fam.kids)); err != nil {
 				return err
 			}
 			parentRows = append(parentRows, fmt.Sprintf("B%d", row))
 			row++
 		}
 		for _, k := range fam.kids {
-			if err := spinnoChildRow(st, row, k); err != nil {
+			if err := spinnoChildRow(st, lay, row, k); err != nil {
 				return err
 			}
 			childRows = append(childRows, fmt.Sprintf("B%d", row))
@@ -807,12 +913,12 @@ func writeSPinnoTimeline(f *excelize.File, st *styler, members []application.Mem
 	if err := st.style(sh, ref(2, row), ref(5, row), look); err != nil {
 		return err
 	}
-	// Hours (F to L), then the review-backs (M), so the row is boxed in to
-	// the table's last column
-	for col := 6; col <= 13; col++ {
+	// Hours (the phases and Total Hours), then the review-backs, so the row
+	// is boxed in to the table's last column
+	for col := cols.phase(0); col <= cols.reviews(); col++ {
 		cs := look
 		cs.numFmt = durationFmt
-		if col == 13 {
+		if col == cols.reviews() {
 			cs.numFmt = "0"
 		}
 		value := "=0"
@@ -872,32 +978,35 @@ func spinnoTicketCells(st *styler, row int, s *spinnoTicket, label string, look 
 	return st.f.SetRowHeight(sh, row, 23.25)
 }
 
-func spinnoChildRow(st *styler, row int, s *spinnoTicket) error {
+func spinnoChildRow(st *styler, lay teamLayout, row int, s *spinnoTicket) error {
+	cols := lay.spinno
 	if err := spinnoTicketCells(st, row, s, "Child", cellStyle{color: "0000FF", fill: "FFFFFF"}); err != nil {
 		return err
 	}
 	hours := cellStyle{size: 11, color: "008000", align: "center", numFmt: durationFmt, border: black}
-	for i, ph := range worklog.Phases() {
+	for i, ph := range lay.phases {
 		var value any = "-"
 		if h := s.hours[ph]; h > 0 {
 			value = duration(h)
 		}
-		if err := st.put(spinnoTab, ref(6+i, row), value, hours); err != nil {
+		if err := st.put(spinnoTab, ref(cols.phase(i), row), value, hours); err != nil {
 			return err
 		}
 	}
-	total := fmt.Sprintf(`=IF(COUNT(F%d:K%d)=0,"-",SUM(F%d:K%d))`, row, row, row, row)
-	if err := st.put(spinnoTab, ref(12, row), total, hours); err != nil {
+	span := cols.span(row)
+	total := fmt.Sprintf(`=IF(COUNT(%s)=0,"-",SUM(%s))`, span, span)
+	if err := st.put(spinnoTab, ref(cols.totalHours(), row), total, hours); err != nil {
 		return err
 	}
 	reviews := hours
 	reviews.numFmt = ""
-	return st.put(spinnoTab, ref(13, row), s.reviews, reviews)
+	return st.put(spinnoTab, ref(cols.reviews(), row), s.reviews, reviews)
 }
 
 // spinnoParentRow: its columns add up the kids' rows just below it, plus
 // any time of its own (logged while it was a child)
-func spinnoParentRow(st *styler, row int, s *spinnoTicket, kids int) error {
+func spinnoParentRow(st *styler, lay teamLayout, row int, s *spinnoTicket, kids int) error {
+	cols := lay.spinno
 	if err := spinnoTicketCells(st, row, s, "Parent", cellStyle{color: "FFFFFF", fill: "000000"}); err != nil {
 		return err
 	}
@@ -908,22 +1017,24 @@ func spinnoParentRow(st *styler, row int, s *spinnoTicket, kids int) error {
 		}
 		return fmt.Sprintf("SUM(%s:%s)", ref(col, row+1), ref(col, row+kids))
 	}
-	for i, ph := range worklog.Phases() {
-		value := "=" + sumKids(6+i)
+	for i, ph := range lay.phases {
+		col := cols.phase(i)
+		value := "=" + sumKids(col)
 		if own := duration(s.hours[ph]); own > 0 {
-			value = fmt.Sprintf("=%s+%s", sumKids(6+i), trimFloat(own))
+			value = fmt.Sprintf("=%s+%s", sumKids(col), trimFloat(own))
 		}
-		if err := st.put(spinnoTab, ref(6+i, row), value, hours); err != nil {
+		if err := st.put(spinnoTab, ref(col, row), value, hours); err != nil {
 			return err
 		}
 	}
-	total := fmt.Sprintf(`=IF(COUNT(F%d:K%d)=0,"",SUM(F%d:K%d))`, row, row, row, row)
-	if err := st.put(spinnoTab, ref(12, row), total, hours); err != nil {
+	span := cols.span(row)
+	total := fmt.Sprintf(`=IF(COUNT(%s)=0,"",SUM(%s))`, span, span)
+	if err := st.put(spinnoTab, ref(cols.totalHours(), row), total, hours); err != nil {
 		return err
 	}
 	reviews := hours
 	reviews.numFmt = ""
-	return st.put(spinnoTab, ref(13, row), fmt.Sprintf("=%s+%d", sumKids(13), s.reviews), reviews)
+	return st.put(spinnoTab, ref(cols.reviews(), row), fmt.Sprintf("=%s+%d", sumKids(cols.reviews()), s.reviews), reviews)
 }
 
 func trimFloat(v float64) string {
@@ -1126,36 +1237,78 @@ func writeSPinnoTasks(f *excelize.File, st *styler, members []application.Member
 
 // ---- Guide -------------------------------------------------------------------
 
-// Each line of the guide: what (bold when a step), then its explanation
-var guideSteps = []struct {
+// guideStep is a line of the guide: what (bold when a step), then its
+// explanation
+type guideStep struct {
 	label, text string
 	bold        bool
-}{
-	{"1. Go to your own tab (your name).", "One row = one ticket. Fill the white cells only (Total Hours is shaded and fills itself in).", true},
-	{"2. Ticket details", "Project, Ticket ID, Title, Status (dropdown), Start Date, End Date (yyyy-mm-dd).", true},
-	{"3. Timeline — hours per phase", "Log hours (decimals OK, e.g. 1.5) under each phase. Leave blank / 0 if a phase didn't apply.", true},
-	{"   Check Spec / Investigation", "Reading the spec, reproducing, investigating the issue.", false},
-	{"   Confirmation / Review to SE/MGRs", "Time spent confirming the approach / spec with SE or managers.", false},
-	{"   Development / Spec Changes (Planning)", "Planning the solution, spec updates before coding.", false},
-	{"   Coding (Implementation)", "Actual coding work.", false},
-	{"   Testing", "Self-testing / QA of your implementation.", false},
-	{"   Review After Implementation", "Total hours spent on fixes after review comments (all review-back rounds combined).", false},
-	{"4. Review-Back Count (#)", "HOW MANY TIMES the ticket was returned after review. 0 = approved first time. Turns red at 2+.", true},
-	{"5. Total Hours", "Auto-calculated = sum of all 6 phases. Don't type here.", true},
-	{"6. Summary tab", "Separate tables for BlackBox and SPinno, then an All Projects roll-up. Auto-totals per member: tickets, hours per phase, average hours per ticket, review-backs.", true},
-	{"Adding a new member", "Right-click any member tab → Move or Copy → Create a copy, rename it, clear the rows, then add a row in the matching project table on the Summary tab (copy an existing member row and change the tab name in its formulas).", false},
 }
 
-// The example row under the steps: each field and its example value
-var guideExample = [][2]any{
-	{"Project", "BlackBox"}, {"Ticket ID", "BB-1234"}, {"Title", "Fix login token refresh"},
-	{"Status", "Done"}, {"Start", "2026-11-02"}, {"End", "2026-11-04"},
-	{"Spec/Inv", 2}, {"Confirm", 0.5}, {"Planning", 1.5}, {"Coding", 6}, {"Testing", 2}, {"Review After", 1.5},
-	{"Review-Back #", "2   ← returned twice after review; the 1.5 hrs above covers both rework rounds"},
-	{"Total Hrs", 13.5},
+// What the guide says of each built-in phase; an added phase gets its
+// description (Hint)
+var guidePhaseText = map[worklog.Phase]string{
+	worklog.PhaseInvestigation: "Reading the spec, reproducing, investigating the issue.",
+	worklog.PhaseConfirmation:  "Time spent confirming the approach / spec with SE or managers.",
+	worklog.PhasePlanning:      "Planning the solution, spec updates before coding.",
+	worklog.PhaseCoding:        "Actual coding work.",
+	worklog.PhaseTesting:       "Self-testing / QA of your implementation.",
+	worklog.PhaseReview:        "Total hours spent on fixes after review comments (all review-back rounds combined).",
 }
 
-func writeGuide(f *excelize.File, st *styler) error {
+// guideSteps: the steps, with a line for each phase in use
+func guideSteps(phases []worklog.Phase) []guideStep {
+	steps := []guideStep{
+		{"1. Go to your own tab (your name).", "One row = one ticket. Fill the white cells only (Total Hours is shaded and fills itself in).", true},
+		{"2. Ticket details", "Project, Ticket ID, Title, Status (dropdown), Start Date, End Date (yyyy-mm-dd).", true},
+		{"3. Timeline — hours per phase", "Log hours (decimals OK, e.g. 1.5) under each phase. Leave blank / 0 if a phase didn't apply.", true},
+	}
+	for _, ph := range phases {
+		text, ok := guidePhaseText[ph]
+		if !ok {
+			text = ph.Hint()
+		}
+		steps = append(steps, guideStep{"   " + ph.Label(), text, false})
+	}
+	return append(steps,
+		guideStep{"4. Review-Back Count (#)", "HOW MANY TIMES the ticket was returned after review. 0 = approved first time. Turns red at 2+.", true},
+		guideStep{"5. Total Hours", fmt.Sprintf("Auto-calculated = sum of all %d phases. Don't type here.", len(phases)), true},
+		guideStep{"6. Summary tab", "Separate tables for BlackBox and SPinno, then an All Projects roll-up. Auto-totals per member: tickets, hours per phase, average hours per ticket, review-backs.", true},
+		guideStep{"Adding a new member", "Right-click any member tab → Move or Copy → Create a copy, rename it, clear the rows, then add a row in the matching project table on the Summary tab (copy an existing member row and change the tab name in its formulas).", false},
+	)
+}
+
+// The example row's hours for each built-in phase: its field name and
+// value. An added phase shows by its short name at 0.
+var guidePhaseExample = map[worklog.Phase][2]any{
+	worklog.PhaseInvestigation: {"Spec/Inv", 2},
+	worklog.PhaseConfirmation:  {"Confirm", 0.5},
+	worklog.PhasePlanning:      {"Planning", 1.5},
+	worklog.PhaseCoding:        {"Coding", 6},
+	worklog.PhaseTesting:       {"Testing", 2},
+	worklog.PhaseReview:        {"Review After", 1.5},
+}
+
+// guideExample: the example row under the steps, each field and its
+// example value
+func guideExample(phases []worklog.Phase) [][2]any {
+	example := [][2]any{
+		{"Project", "BlackBox"}, {"Ticket ID", "BB-1234"}, {"Title", "Fix login token refresh"},
+		{"Status", "Done"}, {"Start", "2026-11-02"}, {"End", "2026-11-04"},
+	}
+	for _, ph := range phases {
+		e, ok := guidePhaseExample[ph]
+		if !ok {
+			e = [2]any{ph.ShortLabel(), 0}
+		}
+		example = append(example, e)
+	}
+	return append(example,
+		[2]any{"Review-Back #", "2   ← returned twice after review; the 1.5 hrs above covers both rework rounds"},
+		[2]any{"Total Hrs", 13.5},
+	)
+}
+
+func writeGuide(f *excelize.File, st *styler, phases []worklog.Phase) error {
 	sh := guideTab
 	if err := newTab(f, sh); err != nil {
 		return err
@@ -1170,7 +1323,7 @@ func writeGuide(f *excelize.File, st *styler) error {
 		return err
 	}
 	row := 2
-	for _, s := range guideSteps {
+	for _, s := range guideSteps(phases) {
 		if err := st.put(sh, ref(1, row), s.label, cellStyle{bold: s.bold, color: "000000", vertical: "top"}); err != nil {
 			return err
 		}
@@ -1187,25 +1340,35 @@ func writeGuide(f *excelize.File, st *styler) error {
 		return err
 	}
 	row++
-	for _, e := range guideExample {
+	// The example's rows from Start on, and the row after, are the team
+	// sheet's height
+	var tall []int
+	for i, e := range guideExample(phases) {
 		if err := st.put(sh, ref(1, row), e[0], cellStyle{color: "595959", vertical: "bottom"}); err != nil {
 			return err
 		}
 		if err := st.put(sh, ref(2, row), e[1], cellStyle{italic: true, align: "left", vertical: "bottom"}); err != nil {
 			return err
 		}
+		if i >= 4 {
+			tall = append(tall, row)
+		}
 		row++
 	}
-	return setHeights(f, sh, 15.75, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31)
+	tall = append(tall, row)
+	return setHeights(f, sh, 15.75, tall...)
 }
 
 // ---- Member tabs -------------------------------------------------------------
 
-func writeMemberTab(f *excelize.File, st *styler, sh string, m application.MemberTimeline) error {
+func writeMemberTab(f *excelize.File, st *styler, lay teamLayout, sh string, m application.MemberTimeline) error {
+	cols := lay.member
 	if err := newTab(f, sh); err != nil {
 		return err
 	}
-	widths := []float64{16, 22, 36, 13, 17, 16, 22, 20, 20, 22, 11, 26, 18.9, 11, 30}
+	widths := []float64{16, 22, 36, 13, 17, 16}
+	widths = append(widths, cols.widths([]float64{22, 20, 20, 22, 11, 26}, 20)...)
+	widths = append(widths, 18.9, 11, 30)
 	if err := setWidths(f, sh, widths); err != nil {
 		return err
 	}
@@ -1222,26 +1385,27 @@ func writeMemberTab(f *excelize.File, st *styler, sh string, m application.Membe
 		name     string
 		fill     string
 	}{
-		{1, 6, "TICKET DETAILS", "1E1E1E"},
-		{7, 12, "TIMELINE — HOURS SPENT PER PHASE", "3F4248"},
-		{13, 14, "RESULT", "1E1E1E"},
-		{15, 15, "", "1E1E1E"},
+		{1, cols.phase(0) - 1, "TICKET DETAILS", "1E1E1E"},
+		{cols.phase(0), cols.last(), "TIMELINE — HOURS SPENT PER PHASE", "3F4248"},
+		{cols.reviews(), cols.totalHours(), "RESULT", "1E1E1E"},
+		{cols.remarks(), cols.remarks(), "", "1E1E1E"},
 	} {
 		if err := st.merge(sh, 2, g.from, g.to, g.name, head(g.fill)); err != nil {
 			return err
 		}
 	}
 	names := []string{"Project", "Ticket ID", "Title / Short Description", "Status", "Start Date", "End Date"}
-	for _, ph := range worklog.Phases() {
+	for _, ph := range lay.phases {
 		names = append(names, ph.Label())
 	}
 	names = append(names, "Review-Back Count (#)", "Total Hours", "Remarks")
 	for i, name := range names {
+		col := i + 1
 		fill := "1E1E1E"
-		if i >= 6 && i < 12 {
+		if col >= cols.phase(0) && col <= cols.last() {
 			fill = "3F4248"
 		}
-		if err := st.put(sh, ref(i+1, 3), name, head(fill)); err != nil {
+		if err := st.put(sh, ref(col, 3), name, head(fill)); err != nil {
 			return err
 		}
 	}
@@ -1273,23 +1437,28 @@ func writeMemberTab(f *excelize.File, st *styler, sh string, m application.Membe
 	total.bold, total.fill, total.numFmt = true, "ECECEE", durationFmt
 	text := cell
 	text.wrap = true
-	looks := []cellStyle{cell, id, text, center, date, date, hours, hours, hours, hours, hours, hours, count, total, text}
+	looks := []cellStyle{cell, id, text, center, date, date}
+	for range lay.phases {
+		looks = append(looks, hours)
+	}
+	looks = append(looks, count, total, text)
 	for c, look := range looks {
 		if err := st.style(sh, ref(c+1, first), ref(c+1, last), look); err != nil {
 			return err
 		}
 	}
 	for r := first; r <= last; r++ {
-		formula := fmt.Sprintf(`=IF(COUNT(G%d:L%d)=0,"",SUM(G%d:L%d))`, r, r, r, r)
-		if err := st.set(sh, ref(14, r), formula); err != nil {
+		span := cols.span(r)
+		formula := fmt.Sprintf(`=IF(COUNT(%s)=0,"",SUM(%s))`, span, span)
+		if err := st.set(sh, ref(cols.totalHours(), r), formula); err != nil {
 			return err
 		}
 	}
 
-	// The member's tickets
+	// The member's tickets. values[col-1] is column col's.
 	for i, t := range m.Tickets {
 		r := first + i
-		values := make([]any, 15)
+		values := make([]any, cols.lastCol())
 		values[0] = t.Ticket.Project.String()
 		values[1] = ticketNumber(t.Ticket)
 		values[2] = t.Title
@@ -1298,16 +1467,16 @@ func writeMemberTab(f *excelize.File, st *styler, sh string, m application.Membe
 		if t.EndDate != nil {
 			values[5] = excelDate(t.EndDate.String())
 		}
-		for i, ph := range worklog.Phases() {
+		for i, ph := range lay.phases {
 			if h := t.PhaseHours[ph]; h > 0 {
-				values[6+i] = duration(h)
+				values[cols.phase(i)-1] = duration(h)
 			}
 		}
 		if t.ReviewBacks > 0 {
-			values[12] = t.ReviewBacks
+			values[cols.reviews()-1] = t.ReviewBacks
 		}
 		if t.Note != "" {
-			values[14] = t.Note
+			values[cols.remarks()-1] = t.Note
 		}
 		for c, v := range values {
 			if err := st.set(sh, ref(c+1, r), v); err != nil {
@@ -1327,7 +1496,7 @@ func writeMemberTab(f *excelize.File, st *styler, sh string, m application.Membe
 	}
 
 	// Filter buttons, dropdowns and colours, as in the team's sheet
-	if err := f.AutoFilter(sh, fmt.Sprintf("A3:O%d", last), nil); err != nil {
+	if err := f.AutoFilter(sh, "A3:"+ref(cols.lastCol(), last), nil); err != nil {
 		return err
 	}
 	// After the filter, which resets it: the team's tab colour
@@ -1338,9 +1507,12 @@ func writeMemberTab(f *excelize.File, st *styler, sh string, m application.Membe
 	if err := dropdown(f, sh, fmt.Sprintf("D%d:D%d", first, last), sheetStatuses); err != nil {
 		return err
 	}
-	for _, rng := range []string{"G%d:L%d", "M%d:M%d"} {
+	reviews := colName(cols.reviews())
+	reviewRange := fmt.Sprintf("%s%d:%s%d", reviews, first, reviews, last)
+	// Hours and review-backs: numbers, none below 0
+	for _, rng := range []string{cols.colSpan(first, last), reviewRange} {
 		dv := excelize.NewDataValidation(true)
-		dv.SetSqref(fmt.Sprintf(rng, first, last))
+		dv.SetSqref(rng)
 		if err := dv.SetRange(0, 1e9, excelize.DataValidationTypeDecimal, excelize.DataValidationOperatorGreaterThanOrEqual); err != nil {
 			return err
 		}
@@ -1369,7 +1541,7 @@ func writeMemberTab(f *excelize.File, st *styler, sh string, m application.Membe
 	if err != nil {
 		return err
 	}
-	return f.SetConditionalFormat(sh, fmt.Sprintf("M%d:M%d", first, last), []excelize.ConditionalFormatOptions{
+	return f.SetConditionalFormat(sh, reviewRange, []excelize.ConditionalFormatOptions{
 		{Type: "cell", Criteria: ">=", Value: "2", Format: &red},
 	})
 }

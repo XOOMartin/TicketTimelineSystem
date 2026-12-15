@@ -234,6 +234,24 @@
   color: var(--text-muted);
 }
 
+/* The heading, with a Back button before it on pages opened from another */
+.withBack {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.headingText {
+  min-width: 0;
+}
+
+.back {
+  flex-shrink: 0;
+  padding: 8px 14px 8px 10px;
+  border-width: 1.5px;
+  font-weight: 600;
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

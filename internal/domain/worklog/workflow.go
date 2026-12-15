@@ -30,10 +30,33 @@ var typeLabels = map[TicketType]string{
 	TypeReview:         "Review",
 }
 
-func (t TicketType) Label() string { return typeLabels[t] }
+// Label is the type's name, as an admin set it (Maintenance) or built in.
+func (t TicketType) Label() string {
+	for _, s := range TypeSettings() {
+		if s.Type == t {
+			return s.Label
+		}
+	}
+	if label, ok := typeLabels[t]; ok {
+		return label
+	}
+	return string(t)
+}
 
-// TypesFor lists the types a repo's tickets can have; none outside SPinno.
+// TypesFor lists the types a repo's tickets can have, the built-in ones
+// first; none outside SPinno.
 func TypesFor(repo project.Repo) []TicketType {
+	var types []TicketType
+	for _, s := range TypeSettings() {
+		if slices.Contains(s.Repos, repo) {
+			types = append(types, s.Type)
+		}
+	}
+	return types
+}
+
+// builtInTypesFor lists the types a repo's tickets came with.
+func builtInTypesFor(repo project.Repo) []TicketType {
 	switch repo {
 	case project.RepoSpec:
 		return []TicketType{TypeInvestigation, TypeIntegration}
@@ -274,8 +297,9 @@ var workflows = map[TicketType]Workflow{
 // confirmation and from planning after the final review; a confirmation can
 // also wait for its reply. A review-back round shows all six phases.
 func BlackBoxWorkflow() Workflow {
-	steps := make([]FlowStep, 0, len(Phases()))
-	for _, p := range Phases() {
+	phases := PhasesFor(BlackBoxKey)
+	steps := make([]FlowStep, 0, len(phases))
+	for _, p := range phases {
 		s := FlowStep{Key: string(p), Label: p.ShortLabel(), Who: you, Kind: StepWork, Phase: p, Hint: p.Hint()}
 		switch p {
 		case PhaseConfirmation:
@@ -291,16 +315,32 @@ func BlackBoxWorkflow() Workflow {
 	return Workflow{First: steps, Again: slices.Clone(steps)}
 }
 
-// Types lists every type, for the options the forms offer.
-func Types() []TicketType {
+// builtInTypes lists the types the app came with.
+func builtInTypes() []TicketType {
 	return []TicketType{TypeInvestigation, TypeIntegration, TypeImplementation, TypeReview}
 }
 
-// WorkflowOf is a type's steps.
+// Types lists every type, built in and added, for the options the forms
+// offer.
+func Types() []TicketType {
+	settings := TypeSettings()
+	types := make([]TicketType, len(settings))
+	for i, s := range settings {
+		types[i] = s.Type
+	}
+	return types
+}
+
+// WorkflowOf is a type's steps: as an admin changed them (UseWorkflows), or
+// its built-in ones.
 func WorkflowOf(t TicketType) Workflow {
-	w := workflows[t]
-	w.Redo = redoOf(w.First)
-	return w
+	customWorkflows.RLock()
+	w, ok := customWorkflows.byType[t]
+	customWorkflows.RUnlock()
+	if !ok {
+		return DefaultWorkflowOf(t)
+	}
+	return Workflow{First: cloneSteps(w.First), Again: cloneSteps(w.Again), Redo: redoOf(w.First)}
 }
 
 // Steps are the steps of a round: the original work's, or a review-back's
@@ -370,11 +410,13 @@ type TypeRepository interface {
 }
 
 // IsParentLevel reports whether the ticket is a parent ticket, which has no
-// type: a spec with tickets under it, or one under no spec that was added
-// as a parent (with no type). A child spec added before its parent spec is
-// known has its type, so it isn't one.
-func IsParentLevel(ticket TicketKey, parents map[TicketKey]TicketKey, types map[TicketKey]TicketType) bool {
-	if ticket.Repo != project.RepoSpec {
+// type: a SPinno ticket with tickets under it, one made a parent by dragging
+// (made), or a spec under no parent that was added as a parent (with no
+// type). A child spec added before its parent is known has its type, so it
+// isn't one; nor is a backend or web ticket with no type saved, as only a
+// spec is added as a parent.
+func IsParentLevel(ticket TicketKey, parents map[TicketKey]TicketKey, types map[TicketKey]TicketType, made map[TicketKey]bool) bool {
+	if !ticket.Repo.HasParent() {
 		return false
 	}
 	for _, above := range parents {
@@ -383,15 +425,21 @@ func IsParentLevel(ticket TicketKey, parents map[TicketKey]TicketKey, types map[
 		}
 	}
 	_, under := parents[ticket]
+	if under {
+		return false
+	}
+	if made[ticket] {
+		return true
+	}
 	_, typed := types[ticket]
-	return !under && !typed
+	return ticket.Repo == project.RepoSpec && !typed
 }
 
 // TypeOf is a ticket's type: the one chosen, or its repo's default. A parent
-// ticket has none, so it keeps the six phases as its steps (and gets one if
-// it's put under a spec).
-func TypeOf(types map[TicketKey]TicketType, parents map[TicketKey]TicketKey, ticket TicketKey) TicketType {
-	if IsParentLevel(ticket, parents, types) {
+// ticket has none, so it keeps the six phases as its steps (and gets one
+// back if it's put under a parent).
+func TypeOf(types map[TicketKey]TicketType, parents map[TicketKey]TicketKey, made map[TicketKey]bool, ticket TicketKey) TicketType {
+	if IsParentLevel(ticket, parents, types, made) {
 		return ""
 	}
 	if t, ok := types[ticket]; ok {

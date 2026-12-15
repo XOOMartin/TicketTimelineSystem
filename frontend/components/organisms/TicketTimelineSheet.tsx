@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import Link from 'next/link'
 
 import Badge from 'components/atoms/Badge'
 import Button from 'components/atoms/Button'
@@ -23,16 +24,20 @@ import useOptions from 'hooks/useOptions'
 import useTimer from 'hooks/useTimer'
 import { PHASE_COLORS } from 'lib/colors'
 import { formatDay, formatShortDay, formatShortHours, formatTimeOfDay, toDay } from 'lib/dates'
-import { shortPhase } from 'lib/phases'
+import { phaseOwnerOf, shortPhase, usesPhase } from 'lib/phases'
 import { latestRound, roundLabel } from 'lib/rounds'
 import {
   hasParentRepo,
   isParentTicket,
   isTicketNumber,
-  parentNumberOf,
+  isUnderParent,
+  ParentRef,
+  parentInputOf,
+  parentKeyOf,
+  parentLabelOf,
+  parseParentInput,
   repoShort,
   sameTicket,
-  ticketDigits,
   ticketKeyOf,
 } from 'lib/tickets'
 import { plural } from 'lib/text'
@@ -82,23 +87,23 @@ const timeOf = (iso: string | undefined) => (iso ? Date.parse(iso) || 0 : 0)
 // When the ticket went into the timeline, or failing that its start date
 const addedOf = (t: TicketRow) => timeOf(t.addedAt) || timeOf(t.startDate)
 
-// A ticket's time with that of the tickets under it (a spec ticket's), in
-// all and on one phase
-const isSpecRow = (t: TicketRow) => t.repo === 'spec'
-// A parent ticket: a spec with no type. Tickets go only under one, and it
-// goes under nothing (two levels: parent, then child).
+// A ticket's time with that of the tickets under it (any SPinno ticket can
+// be a parent; a child has none under it), in all and on one phase
+const isFamilyRow = hasParentRepo
+// A parent ticket: a SPinno ticket with no type. Tickets go only under one,
+// and it goes under nothing (two levels: parent, then child).
 const isParentRow = isParentTicket
-// A child spec made a parent by dragging: "Stand-alone" in the table (amber),
-// so it reads apart from a ticket added as a parent; it can be dragged back
+// A child made a parent by dragging: "Stand-alone" in the table (amber), so
+// it reads apart from a ticket added as a parent; it can be dragged back
 // under a parent. Exports still count it as a parent.
 const isStandAlone = (t: TicketRow) => isParentRow(t) && Boolean(t.madeParent)
 // A parent's revisions add in its tickets'
 const familyReviewBacks = (t: TicketRow) => t.reviewBacks + (isParentRow(t) ? (t.childReviewBacks ?? 0) : 0)
-// A spec's row adds in the tickets under it to its own time
-const familyHours = (t: TicketRow) => (isSpecRow(t) ? t.totalHours + (t.childHours ?? 0) : t.totalHours)
+// A parent's row adds in the tickets under it to its own time
+const familyHours = (t: TicketRow) => (isFamilyRow(t) ? t.totalHours + (t.childHours ?? 0) : t.totalHours)
 const familyPhaseHours = (t: TicketRow, phase: string) =>
-  (t.phaseHours[phase] ?? 0) + (isSpecRow(t) ? (t.childPhaseHours?.[phase] ?? 0) : 0)
-// A spec ticket whose row adds in the tickets under it
+  (t.phaseHours[phase] ?? 0) + (isFamilyRow(t) ? (t.childPhaseHours?.[phase] ?? 0) : 0)
+// A parent ticket whose row adds in the tickets under it
 const hasChildTime = (t: TicketRow) => (t.childHours ?? 0) > 0
 // The status the table shows: a ticket with time on any phase (its own, or a
 // spec's tickets') has started, whatever was saved; otherwise as saved
@@ -116,6 +121,9 @@ const COMPARE: Record<Sort, (a: TicketRow, b: TicketRow) => number> = {
   most: (a, b) => familyHours(b) - familyHours(a) || byKey(a, b),
   number: byKey,
 }
+
+// Under no parent, as a move or drop gives it
+const NO_PARENT: ParentRef = { parent: '', parentRepo: '' }
 
 const isSort = (v: unknown): v is Sort => SORTS.some((s) => s.value === v)
 
@@ -150,9 +158,6 @@ const matches = (t: TicketRow, query: string) => {
   )
 }
 
-// The key of the spec ticket a backend or web ticket sits under
-const parentKeyOf = (t: TicketRow) => ticketKeyOf({ project: t.project, repo: 'spec', ticket: t.parent })
-
 // The page buttons to show: every page when there are few, otherwise the
 // first, the last and those around the current one, with gaps as null
 const pageList = (current: number, count: number): (number | null)[] => {
@@ -178,11 +183,12 @@ type Props = {
   // the button adds a ticket under it instead
   onAddRound?: (row: TicketRow) => void
   onAddChild?: (spec: TicketRow) => void
-  // Makes a child spec a parent: it's dragged out of any parent
+  // Makes a child (spec, backend or web) a parent: it's dragged out of any
+  // parent
   onMakeParent?: (row: TicketRow) => Promise<void>
   // Makes a parent made by dragging a child again: it's dragged out
   onMakeChild?: (row: TicketRow) => Promise<void>
-  // Makes a child spec under no parent a parent, with child under it: another
+  // Makes a child under no parent a parent, with child under it: another
   // child is dragged onto it
   onMakeParentOf?: (parent: TicketRow, child: TicketRow) => Promise<void>
   // Lets a cell be edited where it is, by double-clicking it: a phase's time
@@ -191,6 +197,15 @@ type Props = {
   // Adds a Start button before each ticket that opens its progress and timer
   onOpen?: (row: TicketRow) => void
   editingKey?: string | null
+  // Makes each ticket's number a link (e.g. for admins, to the member's
+  // timeline at it)
+  ticketHref?: (row: TicketRow) => string | undefined
+  // A ticket to show on arrival (e.g. opened from the admin dashboard): its
+  // page is shown, it and the specs above it are opened, and it's scrolled
+  // to and highlighted
+  focusKey?: string | null
+  // The rows are every ticket, from all weeks, not one week's
+  allWeeks?: boolean
 }
 
 // One person's tickets in the order of their tab in the team's
@@ -203,10 +218,10 @@ type Props = {
 export default function TicketTimelineSheet(props: Props) {
   const { name, rows, onEdit, onDelete, onEditRound, onDeleteRound, onAddRound, onAddChild, onSaveCell, onOpen } = props
   const { onMakeParent, onMakeChild, onMakeParentOf } = props
-  const { editingKey = null } = props
+  const { editingKey = null, focusKey = null, ticketHref, allWeeks = false } = props
   const hasActions = Boolean(onEdit || onDelete || onEditRound || onDeleteRound || onAddRound)
   const hasRoundActions = Boolean(onEditRound || onDeleteRound)
-  const { options, maxHours, statusLabel, typeLabel } = useOptions()
+  const { options, statusLabel, typeLabel } = useOptions()
   // A SPinno ticket's type, as the form names it
   const typeLabelOf = (t: TicketRow) => typeLabel(t.repo, t.type ?? '')
   const { timer, end: stopTimer, isBusy: isTimerBusy } = useTimer()
@@ -246,9 +261,9 @@ export default function TicketTimelineSheet(props: Props) {
     .filter((t) => matches(t, query) && (status === '' || shownStatus(t) === status) && activeOn(t, day))
     .sort(COMPARE[sort])
   const isFiltered = query.trim() !== '' || status !== '' || day !== ''
-  // SPinno families: a spec ticket, then the tickets under it that show too
-  // (backend, web, or smaller specs with their own), nested, kept together and
-  // paged as one. The rest stand alone. All keep the chosen order.
+  // SPinno families: a parent ticket (spec, backend or web), then the tickets
+  // under it that show too, nested, kept together and paged as one. The rest
+  // stand alone. All keep the chosen order.
   const shownKeys = new Set(shown.map((t) => t.ticketKey))
   const shownByKey = new Map(shown.map((t) => [t.ticketKey, t]))
   const isUnder = (t: TicketRow) => hasParentRepo(t) && Boolean(t.parent) && shownKeys.has(parentKeyOf(t))
@@ -256,7 +271,7 @@ export default function TicketTimelineSheet(props: Props) {
   for (const t of shown) {
     if (isUnder(t)) children.set(parentKeyOf(t), [...(children.get(parentKeyOf(t)) ?? []), t])
   }
-  // The specs above a ticket in the table, nearest first (a loop, which the
+  // The parents above a ticket in the table, nearest first (a loop, which the
   // server refuses, would stop the walk)
   const ancestorsOf = (t: TicketRow) => {
     const up: TicketRow[] = []
@@ -276,6 +291,41 @@ export default function TicketTimelineSheet(props: Props) {
   }
   const groups = shown.filter((t) => !isUnder(t)).map((t) => familyOf(t))
   const pageCount = Math.max(1, Math.ceil(groups.length / pageSize))
+  // The page the focused ticket is on (0 when it isn't shown), and the specs
+  // above it, which open so it can be seen
+  const focusIndex = focusKey ? groups.findIndex((g) => g.some((t) => t.ticketKey === focusKey)) : -1
+  const focusPage = focusIndex < 0 ? 0 : Math.floor(focusIndex / pageSize) + 1
+  const focusRow = focusKey ? shownByKey.get(focusKey) : undefined
+  const focusOpen = focusRow ? [focusRow, ...ancestorsOf(focusRow)].map((t) => t.ticketKey).join('\n') : ''
+  // Done once per ticket and page size (the saved size is read after the
+  // first render), so paging or closing it afterwards isn't undone
+  const focusedAt = useRef('')
+  const scrollTo = useRef<string | null>(null)
+  useEffect(() => {
+    if (!focusKey || focusPage === 0) return
+    const at = `${focusKey}|${pageSize}`
+    if (focusedAt.current === at) return
+    focusedAt.current = at
+    setPage(focusPage)
+    setExpanded((prev) => {
+      const next = new Set(prev)
+      for (const key of focusOpen.split('\n')) next.add(key)
+      return next
+    })
+    scrollTo.current = focusKey
+  }, [focusKey, focusPage, focusOpen, pageSize])
+  // Once its page is showing, bring the row into view
+  const wrapRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const key = scrollTo.current
+    if (!key) return
+    const row = Array.from(wrapRef.current?.querySelectorAll<HTMLElement>('tr[data-ticket]') ?? []).find(
+      (el) => el.dataset.ticket === key,
+    )
+    if (!row) return
+    scrollTo.current = null
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  })
   // Stays in range when tickets go away (a delete, another week)
   const current = Math.min(page, pageCount)
   const first = (current - 1) * pageSize
@@ -293,24 +343,24 @@ export default function TicketTimelineSheet(props: Props) {
   const collapsedKids = new Set(
     pageRows.filter((t) => ancestorsOf(t).some((a) => !familyOpen(a))).map((t) => t.ticketKey),
   )
-  // Where each spec's "other issues" line goes: after the last row of its
-  // part of the family (an inner spec's line before an outer one's)
+  // Where each parent's "other issues" line goes: after the last row of its
+  // part of the family (an inner parent's line before an outer one's)
   const familyEnd = new Map<string, TicketRow[]>()
   for (const t of pageRows) {
-    if (t.repo !== 'spec') continue
+    if (!isFamilyRow(t)) continue
     const family = familyOf(t)
     const last = family[family.length - 1].ticketKey
     familyEnd.set(last, [t, ...(familyEnd.get(last) ?? [])])
   }
-  // A ticket opens into its rounds; a spec ticket also into its tickets
+  // A ticket opens into its rounds; a parent ticket also into its tickets
   const hasBreakdown = (t: TicketRow) =>
     roundsOf(t).length > 0 || hasChildTime(t) || (children.get(t.ticketKey)?.length ?? 0) > 0
   const anyRounds = pageRows.some(hasBreakdown)
 
-  // A backend or web ticket's whole row can be dragged: onto a spec ticket
-  // (or a ticket under one) to put it under that spec, or out of its spec
-  // (onto a ticket outside any spec family, or the bar over the header) to
-  // take it out
+  // A SPinno ticket's whole row can be dragged: onto a parent ticket (or a
+  // ticket under one) to put it under that parent, onto a child under no
+  // parent to make that child its parent, or out of its parent (onto a
+  // ticket outside any family, or the bar over the header) to take it out
   // A child can be dragged; a parent only if it was made one by dragging
   // (it can be dragged back to a child) and has nothing under it, never one
   // added as a parent. Why one can't, for the message trying to shows; ''
@@ -324,48 +374,60 @@ export default function TicketTimelineSheet(props: Props) {
   const canMove = (t: TicketRow) => Boolean(onSaveCell) && hasParentRepo(t) && cantDragWhy(t) === ''
   // The parent someone just tried to drag, and why it can't be: a red note
   // on its row for a few seconds
-  const [dragDenied, setDragDenied] = useState<{ key: string; why: string } | null>(null)
+  const [dragDenied, setDragDenied] = useState<{
+    key: string
+    why: string
+  } | null>(null)
   useEffect(() => {
     if (!dragDenied) return
     const hide = window.setTimeout(() => setDragDenied(null), 3000)
     return () => window.clearTimeout(hide)
   }, [dragDenied])
-  // A child spec under no parent dragged out becomes a parent itself; one
-  // dragged out of its parent just leaves it, still a child
+  // A child (spec, backend or web) under no parent dragged out becomes a
+  // parent itself; one dragged out of its parent just leaves it, still a
+  // child
   const becomesParent = (t: TicketRow | null) =>
-    Boolean(t && onMakeParent && t.repo === 'spec' && !isParentRow(t) && !t.parent)
+    Boolean(t && onMakeParent && hasParentRepo(t) && !isParentRow(t) && !t.parent)
   // ...and a parent made by dragging, with nothing under it, a child again
   const becomesChild = (t: TicketRow | null) =>
     Boolean(t && onMakeChild && isParentRow(t) && t.madeParent && (children.get(t.ticketKey)?.length ?? 0) === 0)
   const [dragKey, setDragKey] = useState<string | null>(null)
-  // What's being hovered: a spec family (its spec's key), 'out' for the bar,
+  // What's being hovered: a family (its parent's key), 'out' for the bar,
   // or 'out:<key>' for a ticket outside any family
   const [dropKey, setDropKey] = useState<string | null>(null)
   const dragged = dragKey ? (rows.find((t) => t.ticketKey === dragKey) ?? null) : null
-  // A child spec under no parent: dropping another child on it makes it a
-  // parent (made by dragging, so it can be a child again)
-  const becomesParentOf = (t: TicketRow) => Boolean(onMakeParentOf) && t.repo === 'spec' && !isParentRow(t) && !t.parent
+  // A child (spec, backend or web) under no parent: dropping another child
+  // on it makes it a parent (made by dragging, so it can be a child again)
+  const becomesParentOf = (t: TicketRow) => Boolean(onMakeParentOf) && hasParentRepo(t) && !isParentRow(t) && !t.parent
   // The parent a row belongs to: the parent itself, or the one it's under (a
-  // child spec in a family is no place to drop: its parent is), or a child
-  // spec under no parent, which becomes the parent
-  const specFor = (t: TicketRow) => (isParentRow(t) || becomesParentOf(t) ? t.ticket : isUnder(t) ? t.parent : null)
-  const familyKey = (t: TicketRow) => ticketKeyOf({ project: t.project, repo: 'spec', ticket: specFor(t) ?? '' })
-  // The spec a drop on this row moves the dragged ticket under ('' for
-  // none), or null when there's nothing to do there
-  const dropTo = (t: TicketRow): string | null => {
+  // child in a family is no place to drop: its parent is), or a child under
+  // no parent, which becomes the parent
+  const parentFor = (t: TicketRow): ParentRef | null =>
+    isParentRow(t) || becomesParentOf(t)
+      ? { parent: t.ticket, parentRepo: t.repo }
+      : isUnder(t)
+        ? { parent: t.parent, parentRepo: t.parentRepo || 'spec' }
+        : null
+  const familyKey = (t: TicketRow) => {
+    const to = parentFor(t)
+    return to ? ticketKeyOf({ project: t.project, repo: to.parentRepo, ticket: to.parent }) : ''
+  }
+  // The parent a drop on this row moves the dragged ticket under (NO_PARENT
+  // for none), or null when there's nothing to do there
+  const dropTo = (t: TicketRow): ParentRef | null => {
     if (!dragged || t.ticketKey === dragged.ticketKey || t.project !== dragged.project) return null
-    const spec = specFor(t)
-    if (spec !== null) {
-      // A spec can't go under itself or a spec below it (a loop), and a
+    const to = parentFor(t)
+    if (to !== null) {
+      // A ticket can't go under itself or a ticket below it (a loop), and a
       // parent with tickets under it can't become a child
       const target = shownByKey.get(familyKey(t))
       if (target && (target === dragged || ancestorsOf(target).includes(dragged))) return null
       if (isParentRow(dragged) && (children.get(dragged.ticketKey)?.length ?? 0) > 0) return null
-      return spec === (dragged.parent ?? '') ? null : spec
+      return isUnderParent(dragged, to) ? null : to
     }
-    // Outside any parent: out of its parent, (a child spec) a parent, or
-    // (a parent made by dragging) a child again
-    return dragged.parent || becomesParent(dragged) || becomesChild(dragged) ? '' : null
+    // Outside any parent: out of its parent, (a child) a parent, or (a
+    // parent made by dragging) a child again
+    return dragged.parent || becomesParent(dragged) || becomesChild(dragged) ? NO_PARENT : null
   }
   // The card that follows the pointer: just the ticket being dragged, so its
   // spec (or the rows around it) never come along in the picture
@@ -380,11 +442,11 @@ export default function TicketTimelineSheet(props: Props) {
     setDropKey(null)
     removeGhost()
   }
-  const moveTo = async (parent: string) => {
+  const moveTo = async (to: ParentRef) => {
     const d = dragged
     endDrag()
     if (!d || !onSaveCell) return
-    if (parent === '' && (becomesParent(d) || becomesChild(d))) {
+    if (to.parent === '' && (becomesParent(d) || becomesChild(d))) {
       try {
         await (becomesParent(d) ? onMakeParent : onMakeChild)?.(d)
       } catch {
@@ -392,16 +454,14 @@ export default function TicketTimelineSheet(props: Props) {
       }
       return
     }
-    // Open the spec it goes under, to show it there
-    if (parent)
-      setExpanded((prev) => new Set(prev).add(ticketKeyOf({ project: d.project, repo: 'spec', ticket: parent })))
-    // Dropped on a child spec: that spec becomes its parent
-    const target = parent
-      ? rows.find((r) => r.project === d.project && r.repo === 'spec' && r.ticket === parent)
-      : undefined
+    // Open the parent it goes under, to show it there
+    const toKey = to.parent ? ticketKeyOf({ project: d.project, repo: to.parentRepo, ticket: to.parent }) : ''
+    if (toKey) setExpanded((prev) => new Set(prev).add(toKey))
+    // Dropped on a child under no parent: that child becomes its parent
+    const target = toKey ? rows.find((r) => r.ticketKey === toKey) : undefined
     try {
       if (target && becomesParentOf(target)) await onMakeParentOf?.(target, d)
-      else await onSaveCell(d, { parent })
+      else await onSaveCell(d, to)
     } catch {
       // The page shows what went wrong
     }
@@ -474,7 +534,7 @@ export default function TicketTimelineSheet(props: Props) {
             if (to === null) return
             e.preventDefault()
             e.dataTransfer.dropEffect = 'move'
-            const key = to === '' ? `out:${t.ticketKey}` : familyKey(t)
+            const key = to.parent === '' ? `out:${t.ticketKey}` : familyKey(t)
             if (dropKey !== key) setDropKey(key)
           },
           onDragLeave: (e: DragEvent<HTMLTableRowElement>) => {
@@ -496,10 +556,12 @@ export default function TicketTimelineSheet(props: Props) {
     const kids = children.get(spec.ticketKey) ?? []
     // (A smaller spec's time is its own tickets')
     const rest = (spec.childHours ?? 0) - kids.reduce((sum, k) => sum + familyHours(k), 0)
-    if (rest < 0.01) return null
+    const count = Math.max(0, (spec.childCount ?? 0) - kids.length)
+    // Every ticket under it in the table: what's left is only rounding (each
+    // ticket's total and the parent's are rounded on their own)
+    if (rest < 0.01 || count === 0) return null
     const restOn = (phase: string) =>
       Math.max(0, (spec.childPhaseHours?.[phase] ?? 0) - kids.reduce((sum, k) => sum + familyPhaseHours(k, phase), 0))
-    const count = Math.max(0, (spec.childCount ?? 0) - kids.length)
     return (
       <tr
         className={[
@@ -516,7 +578,7 @@ export default function TicketTimelineSheet(props: Props) {
         <td className={styles.ticket}>
           <span
             className={styles.roundName}
-            title="Tickets under this spec that aren't in the table: worked another week, or filtered out"
+            title="Tickets under this parent that aren't in the table: worked another week, or filtered out"
           >
             <span className={styles.branch} aria-hidden="true" />
             Other issues
@@ -576,9 +638,9 @@ export default function TicketTimelineSheet(props: Props) {
     )
   }
 
-  // Whether the row is in the spec family the dragged ticket is over
+  // Whether the row is in the family the dragged ticket is over
   const isDropTarget = (t: TicketRow) =>
-    dropKey !== null && !dropKey.startsWith('out') && specFor(t) !== null && familyKey(t) === dropKey
+    dropKey !== null && !dropKey.startsWith('out') && parentFor(t) !== null && familyKey(t) === dropKey
   const isDragOut = dropKey !== null && dropKey.startsWith('out')
 
   // Why a ticket can't get a revision now, or '' if it can
@@ -640,9 +702,21 @@ export default function TicketTimelineSheet(props: Props) {
   // The round a phase cell on the ticket's own line stands for: its only one
   const onlyRound = (t: TicketRow) => roundsOf(t)[0]?.round ?? 1
 
+  // Whether the ticket's type (or BlackBox) uses the phase: one it doesn't
+  // shows any time it has, but takes none
+  const rowUses = (t: TicketRow, phase: string) =>
+    usesPhase(
+      phases.find((p) => p.value === phase),
+      phaseOwnerOf(t, options, isParentRow(t)),
+    )
+  const ownerLabel = (t: TicketRow) => (t.type ? typeLabelOf(t) : t.project)
+
   // Opens a cell for editing; false if it can't be edited in place
   const startCell = (t: TicketRow, round: number | null, field: string | undefined) => {
-    if (!onSaveCell || !field) return false
+    if (!field) return false
+    // A phase its type doesn't use: nothing opens
+    if (isPhase(field) && !rowUses(t, field)) return true
+    if (!onSaveCell) return false
     // A parent's time is its tickets': nothing opens
     if (isPhase(field) && isParentRow(t)) return true
     if (isPhase(field)) {
@@ -660,7 +734,7 @@ export default function TicketTimelineSheet(props: Props) {
     } else if (round === null && field === 'status') {
       setDraft(shownStatus(t))
     } else if (round === null && field === 'parent' && hasParentRepo(t)) {
-      setDraft(t.parent ?? '')
+      setDraft(parentInputOf(t))
     } else {
       return false
     }
@@ -688,16 +762,17 @@ export default function TicketTimelineSheet(props: Props) {
     } else if (field === 'status') {
       if (value !== shownStatus(t)) change = { status: value }
     } else if (field === 'parent') {
-      // "45", "#45" or "SPinno/spec#45"; blank takes it out from under any spec
-      const parent = parentNumberOf(value)
-      if (parent !== '' && !isTicketNumber(parent)) return setCellError('A parent ticket number, like 45')
-      if (parent !== (t.parent ?? '')) change = { parent }
+      // "45", "#45" (a spec), "web#130" or "SPinno/web#130"; blank takes it
+      // out from under any parent
+      const to = parseParentInput(value)
+      if (to.parent !== '' && !isTicketNumber(to.parent))
+        return setCellError('A parent ticket number, like 45 or web#130')
+      if (!isUnderParent(t, to)) change = to
     } else {
       const minutes = parseDuration(value) ?? 0
       if (Number.isNaN(minutes)) return setCellError('Try 1h30m, 1:30 or 90m')
       const r = round ?? onlyRound(t)
       const was = Math.round(hoursIn(t, r, field) * 60)
-      if (minutes - was > maxHours * 60) return setCellError(`Add at most ${maxHours} h at a time`)
       if (minutes !== was) change = { round: r, phase: field, minutes }
     }
     if (!change) return closeCell()
@@ -768,75 +843,93 @@ export default function TicketTimelineSheet(props: Props) {
   // A parent's time is its tickets': its phase cells can't be edited
   const canEditPhase = (t: TicketRow, round: number | null) =>
     round !== -1 && !isParentRow(t) && Boolean(onSaveCell || (round === null ? onEdit : onEditRound))
-  const phaseCell = (t: TicketRow, round: number | null, key: string, label: string, hours: number) => (
-    <td
-      key={key}
-      data-field={key}
-      data-label={shortPhase(key, label)}
-      title={
-        (hours > 0 ? `${label}: ${formatShortHours(hours)}` : `${label}: not started`) +
-        (canEditPhase(t, round) && !isCell(t, round, key) ? ' · double-click to edit' : '')
-      }
-      className={[
-        styles.time,
-        styles.phase,
-        isCell(t, round, key) && styles.cellEditing,
-        canEditPhase(t, round) && !isCell(t, round, key) && styles.editableCell,
-      ]
-        .filter(Boolean)
-        .join(' ')}
-    >
-      {isCell(t, round, key) ? (
-        <>
-          {/* The cell's own content, hidden, keeps the column's width; the
-              box floats over it */}
-          <span className={styles.cellKeep} aria-hidden="true">
-            {hours > 0 ? (
-              <span className={styles.pill}>{formatShortHours(hours)}</span>
-            ) : (
-              <span className={styles.none}>·</span>
-            )}
+  const phaseCell = (t: TicketRow, round: number | null, key: string, label: string, hours: number) =>
+    !rowUses(t, key) ? (
+      // Not one of its type's phases: greyed out, any time it has still shown
+      <td
+        key={key}
+        data-field={key}
+        data-label={shortPhase(key, label)}
+        title={`${label} isn’t a phase of ${ownerLabel(t)} tickets`}
+        className={`${styles.time} ${styles.phase} ${styles.unusedPhase}`}
+      >
+        {hours > 0 ? (
+          <span className={styles.pill}>{formatShortHours(hours)}</span>
+        ) : (
+          <span className={styles.none} aria-label="not used">
+            —
           </span>
-          <input
-            className={cellError ? `${styles.cellInput} ${styles.cellInvalid}` : styles.cellInput}
-            value={draft}
-            onChange={(e) => {
-              setDraft(e.target.value)
-              setCellError(null)
-            }}
-            onKeyDown={cellKeys(t)}
-            onBlur={cellBlur(t)}
-            onFocus={(e) => e.target.select()}
-            disabled={isSaving}
-            placeholder="0m"
-            autoFocus
-            autoComplete="off"
-            spellCheck={false}
-            aria-label={`${label} time${round ? `, ${roundLabel(round)}` : ''}`}
-            aria-invalid={Boolean(cellError)}
-          />
-          {cellErrorNote}
-          {/* A spec's own time is what's typed; its issues' time is added on */}
-          {!cellError && round === null && (t.childPhaseHours?.[key] ?? 0) > 0 && (
-            <span className={styles.cellHint}>
-              Own time · + {formatShortHours(t.childPhaseHours?.[key] ?? 0)} from issues
+        )}
+      </td>
+    ) : (
+      <td
+        key={key}
+        data-field={key}
+        data-label={shortPhase(key, label)}
+        title={
+          (hours > 0 ? `${label}: ${formatShortHours(hours)}` : `${label}: not started`) +
+          (canEditPhase(t, round) && !isCell(t, round, key) ? ' · double-click to edit' : '')
+        }
+        className={[
+          styles.time,
+          styles.phase,
+          isCell(t, round, key) && styles.cellEditing,
+          canEditPhase(t, round) && !isCell(t, round, key) && styles.editableCell,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        {isCell(t, round, key) ? (
+          <>
+            {/* The cell's own content, hidden, keeps the column's width; the
+              box floats over it */}
+            <span className={styles.cellKeep} aria-hidden="true">
+              {hours > 0 ? (
+                <span className={styles.pill}>{formatShortHours(hours)}</span>
+              ) : (
+                <span className={styles.none}>·</span>
+              )}
             </span>
-          )}
-        </>
-      ) : hours > 0 ? (
-        <span className={styles.pill} style={{ background: tint(PHASE_COLORS[key]) }}>
-          {formatShortHours(hours)}
-        </span>
-      ) : (
-        <span className={styles.none} aria-label="none">
-          ·
-        </span>
-      )}
-    </td>
-  )
+            <input
+              className={cellError ? `${styles.cellInput} ${styles.cellInvalid}` : styles.cellInput}
+              value={draft}
+              onChange={(e) => {
+                setDraft(e.target.value)
+                setCellError(null)
+              }}
+              onKeyDown={cellKeys(t)}
+              onBlur={cellBlur(t)}
+              onFocus={(e) => e.target.select()}
+              disabled={isSaving}
+              placeholder="0m"
+              autoFocus
+              autoComplete="off"
+              spellCheck={false}
+              aria-label={`${label} time${round ? `, ${roundLabel(round)}` : ''}`}
+              aria-invalid={Boolean(cellError)}
+            />
+            {cellErrorNote}
+            {/* A spec's own time is what's typed; its issues' time is added on */}
+            {!cellError && round === null && (t.childPhaseHours?.[key] ?? 0) > 0 && (
+              <span className={styles.cellHint}>
+                Own time · + {formatShortHours(t.childPhaseHours?.[key] ?? 0)} from issues
+              </span>
+            )}
+          </>
+        ) : hours > 0 ? (
+          <span className={styles.pill} style={{ background: tint(PHASE_COLORS[key]) }}>
+            {formatShortHours(hours)}
+          </span>
+        ) : (
+          <span className={styles.none} aria-label="none">
+            ·
+          </span>
+        )}
+      </td>
+    )
 
   return (
-    <div className={styles.wrap}>
+    <div className={styles.wrap} ref={wrapRef}>
       <div className={styles.header}>
         <div className={styles.caption}>{name} — Ticket Progress Timeline</div>
         {rows.length > 0 && (
@@ -902,7 +995,7 @@ export default function TicketTimelineSheet(props: Props) {
         )}
       </div>
       {/* While a child is dragged: drop here to take it out of its parent,
-          or (a child spec) to make it a parent */}
+          or (a child) to make it a parent */}
       {(dragged?.parent || becomesParent(dragged) || becomesChild(dragged)) && dragged && (
         <div
           className={isDragOut ? `${styles.dropOut} ${styles.dropOutOver}` : styles.dropOut}
@@ -914,25 +1007,25 @@ export default function TicketTimelineSheet(props: Props) {
           onDragLeave={() => setDropKey(null)}
           onDrop={(e) => {
             e.preventDefault()
-            moveTo('')
+            moveTo(NO_PARENT)
           }}
         >
           {becomesParent(dragged)
             ? `Drop here to make #${dragged.ticket} a parent ticket`
             : becomesChild(dragged)
               ? `Drop here to make #${dragged.ticket} a child ticket again`
-              : `Drop here to take #${dragged.ticket} out of parent #${dragged.parent}`}
+              : `Drop here to take #${dragged.ticket} out of parent ${parentLabelOf(dragged)}`}
         </div>
       )}
       {/* The parent tickets here, suggested when putting a ticket under one */}
       <ParentTicketOptions id="sheet-spec-tickets" tickets={rows.filter(isParentRow)} />
       {rows.length === 0 ? (
-        <div className={tableStyles.empty}>No tickets were worked on this week.</div>
+        <div className={tableStyles.empty}>{allWeeks ? 'No tickets yet.' : 'No tickets were worked on this week.'}</div>
       ) : shown.length === 0 ? (
         <div className={tableStyles.empty}>
           {`No ${status ? `${statusLabel(status).toLowerCase()} ` : ''}tickets${
             query.trim() ? ` match “${query.trim()}”` : ''
-          }${day ? ` on ${formatShortDay(day)}` : query.trim() ? '' : ' this week'}.`}{' '}
+          }${day ? ` on ${formatShortDay(day)}` : query.trim() || allWeeks ? '' : ' this week'}.`}{' '}
           {isFiltered && (
             <button
               type="button"
@@ -1039,7 +1132,7 @@ export default function TicketTimelineSheet(props: Props) {
                   <tr
                     className={[
                       (hasRounds || onEdit) && styles.clickable,
-                      t.ticketKey === editingKey && styles.editing,
+                      (t.ticketKey === editingKey || t.ticketKey === focusKey) && styles.editing,
                       isChild && styles.childRow,
                       isCollapsed && styles.collapsed,
                       childCount > 0 && isOpen && styles.parentRow,
@@ -1052,6 +1145,7 @@ export default function TicketTimelineSheet(props: Props) {
                       .filter(Boolean)
                       .join(' ')}
                     style={depth}
+                    data-ticket={t.ticketKey}
                     {...dragHandlers(t)}
                     onClick={onRowClick}
                     onDoubleClick={
@@ -1158,8 +1252,7 @@ export default function TicketTimelineSheet(props: Props) {
                           <div
                             className={isCell(t, null, 'parent') ? `${styles.meta} ${styles.metaEditing}` : styles.meta}
                           >
-                            {/* A parent says so in its repo chip's place (a parent is
-                                always a spec): tickets go under it */}
+                            {/* A parent says so in front: tickets go under it */}
                             {isParentRow(t) && (
                               <span
                                 className={
@@ -1174,17 +1267,29 @@ export default function TicketTimelineSheet(props: Props) {
                                 {isStandAlone(t) ? 'Stand-alone' : 'Parent'}
                               </span>
                             )}
-                            {/* A repo's ticket leads with its repo, which says the project too */}
-                            {t.repo && !isParentRow(t) && (
+                            {/* A repo's ticket leads with its repo, which says the project
+                                too; a parent added as one is always a spec, so only one
+                                made a parent from another repo says it */}
+                            {t.repo && (!isParentRow(t) || t.repo !== 'spec') && (
                               <span className={`${styles.repoChip} ${styles[`repo_${t.repo}`] ?? ''}`}>
                                 {repoShort(t.repo)}
                               </span>
                             )}
-                            <span className={styles.number}>#{t.ticket}</span>
+                            {ticketHref?.(t) ? (
+                              <Link
+                                href={ticketHref(t) as string}
+                                className={`${styles.number} ${styles.numberLink}`}
+                                title={`Open ${t.ticketKey}`}
+                              >
+                                #{t.ticket}
+                              </Link>
+                            ) : (
+                              <span className={styles.number}>#{t.ticket}</span>
+                            )}
                             {t.type && <span className={styles.typeTag}>{typeLabelOf(t)}</span>}
                             {!t.repo && <span>{t.project}</span>}
-                            {/* A backend or web ticket's spec, or "No spec": double-click
-                                to put it under one, move it, or take it out */}
+                            {/* A child's parent, or "No parent": double-click to put it
+                                under one, move it, or take it out */}
                             {/* (A parent ticket has no chip: it goes under nothing) */}
                             {hasParentRepo(t) &&
                               (!isParentRow(t) || Boolean(t.parent) || isCell(t, null, 'parent')) &&
@@ -1196,16 +1301,15 @@ export default function TicketTimelineSheet(props: Props) {
                                     }
                                     value={draft}
                                     onChange={(e) => {
-                                      setDraft(ticketDigits(e.target.value))
+                                      setDraft(e.target.value)
                                       setCellError(null)
                                     }}
-                                    inputMode="numeric"
                                     onKeyDown={cellKeys(t)}
                                     onBlur={cellBlur(t)}
                                     onFocus={(e) => e.target.select()}
                                     disabled={isSaving}
                                     list="sheet-spec-tickets"
-                                    placeholder="Parent # · none"
+                                    placeholder="120 · web#130 · none"
                                     autoFocus
                                     autoComplete="off"
                                     aria-label={`Parent ticket of ${t.ticketKey}`}
@@ -1225,12 +1329,16 @@ export default function TicketTimelineSheet(props: Props) {
                                       : undefined
                                   }
                                 >
-                                  {/* Shown under its spec already, so the number is enough */}
-                                  {t.parent ? (isChild ? `↳ #${t.parent}` : `↳ Parent #${t.parent}`) : 'No parent'}
+                                  {/* Shown under its parent already, so its number is enough */}
+                                  {t.parent
+                                    ? isChild
+                                      ? `↳ ${parentLabelOf(t)}`
+                                      : `↳ Parent ${parentLabelOf(t)}`
+                                    : 'No parent'}
                                 </span>
                               ))}
                             {(t.childCount ?? childCount) > 0 && (
-                              <span className={styles.parentNote} title="Backend and web tickets under it">
+                              <span className={styles.parentNote} title="Tickets under it">
                                 {plural(t.childCount ?? childCount, 'issue')}
                               </span>
                             )}
@@ -1299,7 +1407,7 @@ export default function TicketTimelineSheet(props: Props) {
                       )}
                     </td>
                     {startedAtCell(t.startedAt)}
-                    {/* A spec ticket's phases add in the tickets under it */}
+                    {/* A parent ticket's phases add in the tickets under it */}
                     {phases.map((p) => phaseCell(t, null, p.value, p.label, familyPhaseHours(t, p.value)))}
                     <td data-label="Revisions" className={`${styles.time} ${styles.review}`}>
                       {/* A parent's adds in its tickets' revisions */}
@@ -1329,12 +1437,12 @@ export default function TicketTimelineSheet(props: Props) {
                       className={`${styles.num} ${styles.total}`}
                       title={
                         (t.childHours ?? 0) > 0
-                          ? `${formatShortHours(familyHours(t))} in all: ${formatShortHours(t.totalHours)} on this spec, ` +
+                          ? `${formatShortHours(familyHours(t))} in all: ${formatShortHours(t.totalHours)} on this ticket, ` +
                             `${formatShortHours(t.childHours ?? 0)} on the tickets under it`
                           : undefined
                       }
                     >
-                      {/* A spec ticket's total takes in the tickets under it; a
+                      {/* A parent ticket's total takes in the tickets under it; a
                           ticket added without time has none yet */}
                       {familyHours(t) > 0 ? (
                         formatShortHours(familyHours(t))
@@ -1343,7 +1451,7 @@ export default function TicketTimelineSheet(props: Props) {
                           —
                         </span>
                       )}
-                      {isSpecRow(t) && (t.childHours ?? 0) > 0 && (
+                      {isFamilyRow(t) && (t.childHours ?? 0) > 0 && (
                         <span className={styles.familySplit}>
                           {t.totalHours > 0 ? `${formatShortHours(t.totalHours)} own · ` : ''}
                           from {plural(t.childCount ?? 0, 'issue')}
@@ -1378,7 +1486,7 @@ export default function TicketTimelineSheet(props: Props) {
                               variant="ghost"
                               size="icon"
                               className={styles.rowAction}
-                              title={`Add a ticket under parent #${t.ticket}`}
+                              title={`Add a ticket under parent ${parentLabelOf({ parent: t.ticket, parentRepo: t.repo })}`}
                               onClick={() => {
                                 setExpanded((prev) => new Set(prev).add(t.ticketKey))
                                 onAddChild(t)
@@ -1560,8 +1668,8 @@ export default function TicketTimelineSheet(props: Props) {
           <span className={styles.pageInfo}>
             {pageGroups.length > 1 ? `${first + 1}–${first + pageGroups.length}` : first + 1} of{' '}
             {plural(groups.length, 'ticket')}
-            {/* Those inside a spec's breakdown are counted apart */}
-            {shown.length > groups.length && ` · ${shown.length - groups.length} under specs`}
+            {/* Those inside a parent's breakdown are counted apart */}
+            {shown.length > groups.length && ` · ${shown.length - groups.length} under parents`}
           </span>
           {pageCount > 1 && (
             <div className={styles.pages}>

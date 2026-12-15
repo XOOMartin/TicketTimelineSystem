@@ -71,10 +71,22 @@ func Build(period calendar.Period, checkIns []*worklog.CheckIn, people []*user.U
 			continue
 		}
 		row := t.row
+		// Names in order, each with its ID at the same index
+		ids := make([]user.ID, 0, len(t.assignees))
 		for id := range t.assignees {
-			row.Assignees = append(row.Assignees, nameOf(names, id))
+			ids = append(ids, id)
 		}
-		sort.Strings(row.Assignees)
+		sort.Slice(ids, func(i, j int) bool {
+			a, b := nameOf(names, ids[i]), nameOf(names, ids[j])
+			if a != b {
+				return a < b
+			}
+			return ids[i] < ids[j]
+		})
+		for _, id := range ids {
+			row.Assignees = append(row.Assignees, nameOf(names, id))
+			row.AssigneeIDs = append(row.AssigneeIDs, string(id))
+		}
 		for _, r := range t.rounds {
 			row.Rounds = append(row.Rounds, *r)
 		}

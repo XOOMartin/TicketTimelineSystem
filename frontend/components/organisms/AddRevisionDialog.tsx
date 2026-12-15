@@ -27,7 +27,7 @@ type Props = {
 // round. The ticket then moves into the revision, where the review sends it.
 export default function AddRevisionDialog(props: Props) {
   const { row, onRecord, onClose } = props
-  const { options, maxHours } = useOptions()
+  const { options } = useOptions()
   const round = latestRound(row)
   const next = roundLabel(round + 1)
 
@@ -49,8 +49,7 @@ export default function AddRevisionDialog(props: Props) {
   const logged = step ? (roundPhaseHours(row, round)[step.phase] ?? 0) : 0
   const needsTime = logged <= 0
   const spentMinutes = parseDuration(spent)
-  const spentIsValid =
-    spentMinutes === null || (!Number.isNaN(spentMinutes) && spentMinutes >= 0 && spentMinutes <= maxHours * 60)
+  const spentIsValid = spentMinutes === null || (!Number.isNaN(spentMinutes) && spentMinutes >= 0)
   const spentHours = (spentMinutes ?? 0) / 60
   const canSave = Boolean(step) && spentIsValid && (!needsTime || spentHours > 0) && !isBusy
 
@@ -116,7 +115,6 @@ export default function AddRevisionDialog(props: Props) {
           )}
 
           <DurationField
-            maxHours={maxHours}
             label={needsTime ? `How long did ${step?.label ?? 'the review'} take?` : 'More time on it (optional)'}
             tag={needsTime ? undefined : `${formatShortHours(logged)} logged`}
             value={spent}

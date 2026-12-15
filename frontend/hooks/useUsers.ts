@@ -1,4 +1,5 @@
 import * as api from 'lib/api'
+import useAuth from 'hooks/useAuth'
 import useMutation from 'hooks/useMutation'
 import useResource from 'hooks/useResource'
 import { AdminUser, UserInput } from 'types/worklog'
@@ -7,7 +8,13 @@ import { AdminUser, UserInput } from 'types/worklog'
 // can be done to them. Each change reloads the lists and says what happened;
 // a failed one keeps its error and is re-thrown so its dialog stays open.
 export default function useUsers() {
-  const { data, isLoading, error, setError, reload } = useResource(api.fetchUsers, [])
+  const { user } = useAuth()
+  // Kept per user, so coming back to Users shows the list at once
+  const { data, isLoading, error, setError, reload } = useResource(
+    api.fetchUsers,
+    [],
+    user ? `users:${user.id}` : null,
+  )
   const { mutate, notice, clearNotice } = useMutation(reload, setError)
 
   const nameOf = (u: AdminUser) => u.name || u.username

@@ -77,9 +77,12 @@ type Data struct {
 // TicketRow is one ticket worked on during the period. Phase, status and
 // totals are as of the end of the period.
 type TicketRow struct {
-	Ticket      worklog.TicketKey
-	Title       string
-	Assignees   []string
+	Ticket    worklog.TicketKey
+	Title     string
+	Assignees []string
+	// AssigneeIDs are the assignees' user IDs, in the same order as
+	// Assignees; none in reports saved before they were kept
+	AssigneeIDs []string
 	Phase       worklog.Phase
 	Status      worklog.Status
 	PeriodHours float64
@@ -101,7 +104,7 @@ type TicketRow struct {
 	// set on a user's own week.
 	Type     worklog.TicketType
 	FlowStep string
-	// MadeParent: a child spec made a parent by dragging, which can be
+	// MadeParent: a child ticket made a parent by dragging, which can be
 	// dragged back to being a child (one added as a parent can't)
 	MadeParent bool
 	// StartDate is the first day anyone worked on the ticket. EndDate is the
@@ -114,11 +117,13 @@ type TicketRow struct {
 	// without time, or its first time logged. Only set on a user's own week
 	// (left out of saved reports).
 	AddedAt time.Time `json:",omitzero"`
-	// Parent is the number of the spec ticket a SPinno backend or web ticket
-	// sits under, "" for none. Only set on a user's own week.
-	Parent string `json:",omitempty"`
-	// ChildHours is all the time on the backend and web tickets under a spec
-	// ticket, on top of its own TotalHours. Only set on a user's own week.
+	// Parent is the number of the ticket a SPinno ticket sits under, "" for
+	// none, and ParentRepo that ticket's repo ("" in reports saved when only
+	// a spec could be a parent). Only set on a user's own week.
+	Parent     string `json:",omitempty"`
+	ParentRepo string `json:",omitempty"`
+	// ChildHours is all the time on the tickets under a parent ticket, on
+	// top of its own TotalHours. Only set on a user's own week.
 	ChildHours float64 `json:",omitzero"`
 	// ChildPhaseHours splits ChildHours by phase, and ChildCount is how many
 	// tickets sit under the spec (with time or not). Only on a user's week.
@@ -130,6 +135,19 @@ type TicketRow struct {
 	// StartedAt is when work on the ticket began: its first time logged (a
 	// spec ticket's, the first on the tickets under it). Only on a user's week.
 	StartedAt time.Time `json:",omitzero"`
+}
+
+// ParentKey is the ticket the row's ticket sits under, if any: a spec when
+// no repo was saved with it.
+func (t TicketRow) ParentKey() (worklog.TicketKey, bool) {
+	if t.Parent == "" {
+		return worklog.TicketKey{}, false
+	}
+	repo := project.RepoSpec
+	if t.ParentRepo != "" {
+		repo = project.Repo(t.ParentRepo)
+	}
+	return worklog.TicketKey{Project: t.Ticket.Project, Repo: repo, Number: t.Parent}, true
 }
 
 // RoundRow is one pass through the phases: the original work, or the rework

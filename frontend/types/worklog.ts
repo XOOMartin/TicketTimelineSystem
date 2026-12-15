@@ -32,12 +32,25 @@ export type Option = {
 // marks those whose tickets sit under a spec ticket.
 export type RepoOption = Option & { hasParent: boolean }
 
+// A phase column: its full name (label, the progress sheets' header), and
+// its short name, description and colour. Admins set them up in Maintenance;
+// a built-in one can be renamed and moved but not removed.
+export type PhaseOption = Option & {
+  shortLabel: string
+  hint: string
+  color: string
+  builtIn: boolean
+  // The ticket types (and 'blackbox') whose tickets don't use it
+  hiddenFor: string[]
+}
+
+export type PhaseList = { phases: PhaseOption[]; customized: boolean }
+
 export type Options = {
   projects: string[]
   repos: Record<string, RepoOption[]> // by project; none for BlackBox
-  phases: Option[]
+  phases: PhaseOption[] // the table's columns, in order
   statuses: Option[]
-  maxHours: number
   // The types a SPinno repo's tickets can have (the first is the default),
   // by repo, and each type's steps
   ticketTypes: Record<string, Option[]>
@@ -69,6 +82,36 @@ export type FlowStep = {
   // A third result that keeps the step open, e.g. "Still waiting" on a
   // BlackBox confirmation; none for most reviews
   waitLabel?: string
+}
+
+// Maintenance: a SPinno ticket type's steps, as admins can change them
+export type TypeWorkflow = {
+  type: string
+  label: string
+  repos: string[] // the repos whose tickets can be this type, by name
+  repoValues: string[] // the same, by value: 'spec', 'backend', 'web'
+  builtIn: boolean // one the app came with: renamed but not deleted, its repos fixed
+  customized: boolean // changed from the built-in steps
+  workflow: Workflow
+}
+
+export type WorkflowList = { types: TypeWorkflow[] }
+
+// A ticket type's name and repos; a new one's steps copy copyFrom's type's,
+// or start as a work step and a review when it's ''
+export type TicketTypeInput = {
+  label: string
+  repos: string[]
+  copyFrom?: string
+  phases?: string[] // the phases a new type uses
+}
+
+// The steps saved for a type; redo always follows the original steps
+export type WorkflowInput = {
+  first: FlowStep[]
+  again: FlowStep[]
+  // The phases the type uses, saved with its steps; left out: unchanged
+  phases?: string[]
 }
 
 export type CheckInInput = {
@@ -114,6 +157,9 @@ export type TicketRow = {
   ticketKey: string
   title: string
   assignees: string[]
+  // The assignees' user IDs, in the same order; missing in reports saved
+  // before they were kept
+  assigneeIds?: string[]
   phase: string
   status: string
   periodHours: number
@@ -129,7 +175,8 @@ export type TicketRow = {
   // done); both "" for BlackBox
   type?: string
   flowStep?: string
-  // A child spec made a parent by dragging: it can be dragged back to a child
+  // A child ticket (spec, backend or web) made a parent by dragging: it can
+  // be dragged back to a child
   madeParent?: boolean
   lastUpdate: string
   note: string
@@ -138,9 +185,11 @@ export type TicketRow = {
   // When it went into the user's timeline (added, or its first time logged);
   // not in reports
   addedAt?: string
-  // The spec ticket (its number) a SPinno backend or web ticket sits under,
-  // '' for none
+  // The ticket (its number) a SPinno ticket sits under, '' for none, and that
+  // ticket's repo: spec, backend or web ('' or missing for spec, as in
+  // reports saved when only a spec could be a parent)
   parent: string
+  parentRepo?: string
   // A spec ticket's time on the backend and web tickets under it, on top of
   // totalHours; 0 for others (and in reports)
   childHours?: number
@@ -156,13 +205,13 @@ export type TicketRow = {
 }
 
 // One cell changed in the table: a round's time on a phase (in minutes), the
-// ticket's title or status, or the spec ticket a backend or web ticket sits
-// under (its number, '' for none)
+// ticket's title or status, or the ticket a SPinno ticket sits under (its
+// number, '' for none, and repo)
 export type CellChange =
   | { round: number; phase: string; minutes: number }
   | { title: string }
   | { status: string }
-  | { parent: string }
+  | { parent: string; parentRepo: string }
 
 // One pass through the phases: the original work, or the rework after a
 // review sent the ticket back
@@ -327,6 +376,13 @@ export type OutcomeInput = {
   hours: number // the time it took; 0 for none
   comment: string
   title: string // starts a ticket that has no time yet
+  // Ends the running timer first, in the same request (the step was timed)
+  stopTimer?: boolean
+}
+
+// The timer ended along with a result, when stopTimer asked
+export type OutcomeResult = {
+  stopped: StoppedTimer | null
 }
 
 // Whether someone has work on the go: busy (a ticket ongoing) or available
@@ -362,6 +418,19 @@ export type MemberActivity = {
   ongoingTickets: number
   waitingTickets: number
   blockedTickets: number
+}
+
+// Someone who has been on the site (admins only): on it now, and when they
+// last were
+export type Presence = {
+  id: string
+  active: boolean
+  lastSeenAt: string
+}
+
+export type PresenceList = {
+  asOf: string
+  members: Presence[]
 }
 
 export type TeamActivity = {

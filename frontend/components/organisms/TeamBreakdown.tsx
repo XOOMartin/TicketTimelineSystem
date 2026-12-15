@@ -1,9 +1,11 @@
+import Link from 'next/link'
+
 import Avatar from 'components/atoms/Avatar'
 import DonutChart from 'components/molecules/DonutChart'
 import useOptions from 'hooks/useOptions'
 import { sumBy, toSegments } from 'lib/chartData'
 import { PHASE_COLORS, STATUS_COLORS, SUBMISSION_COLORS } from 'lib/colors'
-import { formatHours } from 'lib/dates'
+import { formatShortHours } from 'lib/dates'
 import { plural } from 'lib/text'
 import { MemberWeek, ProjectRow } from 'types/worklog'
 
@@ -18,11 +20,13 @@ const SUBMISSIONS = [
 type Props = {
   projects: ProjectRow[]
   members: MemberWeek[]
+  // Makes each name a link, e.g. to the member's timeline
+  memberHref?: (member: MemberWeek) => string
 }
 
 // One row per team: its people, then its tickets, hours and submissions.
 export default function TeamBreakdown(props: Props) {
-  const { projects, members } = props
+  const { projects, members, memberHref } = props
   const { options } = useOptions()
 
   // Every team someone belongs to or worked for, in the configured order
@@ -45,19 +49,29 @@ export default function TeamBreakdown(props: Props) {
               <h3>{team}</h3>
               <span className={styles.meta}>
                 {plural(people.length, 'member')} · {plural(project?.tickets ?? 0, 'ticket')} ·{' '}
-                {formatHours(project?.hours ?? 0)} h
+                {formatShortHours(project?.hours ?? 0)}
               </span>
               <ul className={styles.people}>
                 {people.map((m) => (
                   <li key={m.user.id}>
                     <Avatar name={m.user.name} size={22} />
-                    <span className={styles.name}>{m.user.name}</span>
+                    {memberHref ? (
+                      <Link
+                        href={memberHref(m)}
+                        className={`${styles.name} ${styles.nameLink}`}
+                        title={`Open ${m.user.name}’s tickets`}
+                      >
+                        {m.user.name}
+                      </Link>
+                    ) : (
+                      <span className={styles.name}>{m.user.name}</span>
+                    )}
                     <i
                       className={styles.dot}
                       style={{ background: SUBMISSION_COLORS[m.submission] }}
                       title={SUBMISSIONS.find((s) => s.value === m.submission)?.label}
                     />
-                    <span className={styles.hours}>{formatHours(m.activity.hours)} h</span>
+                    <span className={styles.hours}>{formatShortHours(m.activity.hours)}</span>
                   </li>
                 ))}
               </ul>
@@ -70,7 +84,7 @@ export default function TeamBreakdown(props: Props) {
             <DonutChart
               title="Hours by task"
               unit="hours"
-              format={formatHours}
+              format={formatShortHours}
               segments={toSegments(project?.phaseHours ?? {}, options?.phases ?? [], PHASE_COLORS)}
             />
             <DonutChart

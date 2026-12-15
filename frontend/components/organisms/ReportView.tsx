@@ -7,8 +7,9 @@ import TicketTable from 'components/organisms/TicketTable'
 import useOptions from 'hooks/useOptions'
 import { sumBy, toSegments, toSeriesSegments } from 'lib/chartData'
 import { PHASE_COLORS, STATUS_COLORS } from 'lib/colors'
-import { formatDay, formatHours } from 'lib/dates'
+import { formatDay, formatShortHours, mondayOf } from 'lib/dates'
 import { REPORT_KIND_LABELS, reportDays } from 'lib/reports'
+import { memberTimelineHref } from 'lib/tickets'
 import { Report } from 'types/worklog'
 
 import cardStyles from 'styles/Card.module.css'
@@ -74,7 +75,7 @@ export default function ReportView(props: Props) {
         <DonutChart
           title="Hours by task"
           unit="hours"
-          format={formatHours}
+          format={formatShortHours}
           segments={toSegments(
             sumBy(
               report.projects.flatMap((p) => Object.entries(p.phaseHours)),
@@ -88,7 +89,7 @@ export default function ReportView(props: Props) {
         <DonutChart
           title="Hours by project"
           unit="hours"
-          format={formatHours}
+          format={formatShortHours}
           segments={toSeriesSegments(
             sumBy(
               report.projects,
@@ -116,7 +117,14 @@ export default function ReportView(props: Props) {
       </div>
 
       {tab === 'Tickets' && (
-        <TicketTable rows={report.tickets} periodLabel={PERIOD_LABELS[report.kind]} showAssignees />
+        <TicketTable
+          rows={report.tickets}
+          periodLabel={PERIOD_LABELS[report.kind]}
+          showAssignees
+          // Each ticket opens in its member's timeline, in the report's last
+          // week (reports saved before assignee IDs were kept have no links)
+          assigneeHref={(t, id) => memberTimelineHref(id, mondayOf(report.period.last), t.ticketKey)}
+        />
       )}
 
       {tab === 'Projects' &&
@@ -137,7 +145,7 @@ export default function ReportView(props: Props) {
                   <th className={styles.num}>Hours</th>
                   {phases.map((p) => (
                     <th key={p.value} className={styles.num}>
-                      {p.label} (h)
+                      {p.label}
                     </th>
                   ))}
                 </tr>
@@ -152,10 +160,10 @@ export default function ReportView(props: Props) {
                         {p.byStatus[s.value] ?? 0}
                       </td>
                     ))}
-                    <td className={styles.num}>{formatHours(p.hours)}</td>
+                    <td className={styles.num}>{formatShortHours(p.hours)}</td>
                     {phases.map((ph) => (
                       <td key={ph.value} className={styles.num}>
-                        {p.phaseHours[ph.value] ? formatHours(p.phaseHours[ph.value]) : ''}
+                        {p.phaseHours[ph.value] ? formatShortHours(p.phaseHours[ph.value]) : ''}
                       </td>
                     ))}
                   </tr>
@@ -184,7 +192,7 @@ export default function ReportView(props: Props) {
                   <td>{p.team}</td>
                   <td className={styles.num}>{p.checkIns}</td>
                   <td className={styles.num}>
-                    {formatHours(p.hours)} / {formatHours(p.expectedHours)}
+                    {formatShortHours(p.hours)} / {formatShortHours(p.expectedHours)}
                   </td>
                   <td className={styles.muted}>{p.missedDays.map(formatDay).join(', ') || '—'}</td>
                 </tr>

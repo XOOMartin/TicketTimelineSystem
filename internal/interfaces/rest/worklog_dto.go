@@ -81,9 +81,8 @@ type optionsResponse struct {
 	// Each project's repos, e.g. SPinno's spec, backend and web; none for
 	// BlackBox. hasParent marks those whose tickets sit under a spec ticket.
 	Repos    map[string][]repoOption `json:"repos"`
-	Phases   []option                `json:"phases"`
+	Phases   []phaseOption           `json:"phases"`
 	Statuses []option                `json:"statuses"`
-	MaxHours int                     `json:"maxHours"`
 	// The types each SPinno repo's tickets can have (the first is the
 	// default), and each type's steps; BlackBox's phases as steps under
 	// blackBoxWorkflowKey
@@ -91,9 +90,37 @@ type optionsResponse struct {
 	Workflows   map[string]workflowResponse `json:"workflows"`
 }
 
+// phaseOption is a phase column: its full name (label), and its short
+// name, description and colour for the table and charts.
+type phaseOption struct {
+	Value      string `json:"value"`
+	Label      string `json:"label"`
+	ShortLabel string `json:"shortLabel"`
+	Hint       string `json:"hint"`
+	Color      string `json:"color"`
+	// Built in: can be renamed and moved, not removed
+	BuiltIn bool `json:"builtIn"`
+	// The ticket types (and "blackbox") whose tickets don't use it
+	HiddenFor []string `json:"hiddenFor"`
+}
+
+func toPhaseOptions(phases []worklog.PhaseSetting) []phaseOption {
+	res := make([]phaseOption, len(phases))
+	for i, s := range phases {
+		res[i] = phaseOption{
+			Value: string(s.Phase), Label: s.Label, ShortLabel: s.ShortLabel, Hint: s.Hint, Color: s.Color,
+			BuiltIn: s.Phase.IsBuiltIn(), HiddenFor: s.HiddenFor,
+		}
+		if res[i].HiddenFor == nil {
+			res[i].HiddenFor = []string{}
+		}
+	}
+	return res
+}
+
 // blackBoxWorkflowKey is where BlackBox's steps sit among the workflows; no
 // ticket type has that name.
-const blackBoxWorkflowKey = "blackbox"
+const blackBoxWorkflowKey = worklog.BlackBoxKey
 
 type workflowResponse struct {
 	First []flowStepResponse `json:"first"` // the original work
@@ -162,12 +189,23 @@ type ticketWorkRequest struct {
 	PhaseHours map[string]float64 `json:"phaseHours"`
 }
 
+// parentRepoOf is the repo of the ticket a row's ticket sits under, ""
+// when none: a report saved when only a spec could be a parent has none
+// saved, so it's a spec's.
+func parentRepoOf(t report.TicketRow) string {
+	if p, ok := t.ParentKey(); ok {
+		return string(p.Repo)
+	}
+	return ""
+}
+
 // addTicketRequest is a ticket added to the timeline with no time yet; the
 // project and number are in the path.
 type addTicketRequest struct {
-	Title  string `json:"title"`
-	Parent string `json:"parent"` // a backend or web ticket's spec ticket number
-	Type   string `json:"type"`   // a SPinno ticket's type; "" for its repo's default
+	Title      string `json:"title"`
+	Parent     string `json:"parent"`     // a SPinno ticket's parent ticket number
+	ParentRepo string `json:"parentRepo"` // that parent's repo; "" for spec
+	Type       string `json:"type"`       // a SPinno ticket's type; "" for its repo's default
 }
 
 // typeRequest changes a SPinno ticket's type; the ticket is in the path.
@@ -175,10 +213,11 @@ type typeRequest struct {
 	Type string `json:"type"`
 }
 
-// parentRequest moves a backend or web ticket under a spec ticket ("" for
-// none); the ticket is in the path.
+// parentRequest moves a SPinno ticket under a parent ticket (its number, ""
+// for none, and repo, "" for spec); the ticket is in the path.
 type parentRequest struct {
-	Parent string `json:"parent"`
+	Parent     string `json:"parent"`
+	ParentRepo string `json:"parentRepo"`
 }
 
 type stepRequest struct {
@@ -194,6 +233,13 @@ type outcomeRequest struct {
 	Hours   float64 `json:"hours"`
 	Comment string  `json:"comment"`
 	Title   string  `json:"title"` // for a ticket with no time yet
+	// Ends the running timer first (the step being finished was timed)
+	StopTimer bool `json:"stopTimer"`
+}
+
+// outcomeResponse is the timer ended with the result, if stopTimer asked
+type outcomeResponse struct {
+	Stopped *stoppedTimerResponse `json:"stopped"`
 }
 
 type checkInResponse struct {
@@ -224,6 +270,7 @@ type ticketRowResponse struct {
 	TicketKey   string             `json:"ticketKey"`
 	Title       string             `json:"title"`
 	Assignees   []string           `json:"assignees"`
+	AssigneeIDs []string           `json:"assigneeIds"` // same order as assignees
 	Phase       string             `json:"phase"`
 	Status      string             `json:"status"`
 	PeriodHours float64            `json:"periodHours"`
@@ -247,9 +294,11 @@ type ticketRowResponse struct {
 	// When the ticket went into the user's timeline, for sorting the newest
 	// first; left out in reports
 	AddedAt *time.Time `json:"addedAt,omitempty"`
-	// The spec ticket (its number) a backend or web ticket sits under
-	Parent string `json:"parent"`
-	// A spec ticket's time on the tickets under it, on top of totalHours,
+	// The ticket (its number, and repo: spec, backend or web) a SPinno
+	// ticket sits under; both "" for none
+	Parent     string `json:"parent"`
+	ParentRepo string `json:"parentRepo"`
+	// A parent ticket's time on the tickets under it, on top of totalHours,
 	// that time by phase, and how many tickets sit under it
 	ChildHours       float64            `json:"childHours"`
 	ChildPhaseHours  map[string]float64 `json:"childPhaseHours"`
@@ -370,7 +419,7 @@ func toUserResponse(u *user.User) userResponse {
 
 func toOptionsResponse() optionsResponse {
 	res := optionsResponse{
-		MaxHours: worklog.MaxHours, Repos: map[string][]repoOption{},
+		Repos:       map[string][]repoOption{},
 		TicketTypes: map[string][]option{}, Workflows: map[string]workflowResponse{},
 	}
 	for _, p := range project.All() {
@@ -388,9 +437,7 @@ func toOptionsResponse() optionsResponse {
 		}
 		res.Repos[p.String()] = repos
 	}
-	for _, p := range worklog.Phases() {
-		res.Phases = append(res.Phases, option{Value: string(p), Label: p.Label()})
-	}
+	res.Phases = toPhaseOptions(worklog.PhaseSettings())
 	for _, s := range worklog.Statuses() {
 		res.Statuses = append(res.Statuses, option{Value: string(s), Label: s.Label()})
 	}
@@ -503,6 +550,7 @@ func toTicketRowResponses(rows []report.TicketRow) []ticketRowResponse {
 			TicketKey:   t.Ticket.String(),
 			Title:       t.Title,
 			Assignees:   t.Assignees,
+			AssigneeIDs: t.AssigneeIDs,
 			Phase:       string(t.Phase),
 			Status:      string(t.Status),
 			PeriodHours: t.PeriodHours,
@@ -521,6 +569,7 @@ func toTicketRowResponses(rows []report.TicketRow) []ticketRowResponse {
 			EndDate:     end,
 			AddedAt:     addedAt,
 			Parent:      t.Parent,
+			ParentRepo:  parentRepoOf(t),
 			ChildHours:  t.ChildHours,
 			// Only the phases the tickets under it have time on
 			ChildPhaseHours:  phaseHours(t.ChildPhaseHours),

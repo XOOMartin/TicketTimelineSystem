@@ -3,7 +3,7 @@ import Link from 'next/link'
 import Button from 'components/atoms/Button'
 import Icon from 'components/atoms/Icon'
 import useOptions from 'hooks/useOptions'
-import useTimer from 'hooks/useTimer'
+import useTimer, { useTimerElapsed } from 'hooks/useTimer'
 import { formatClock, mondayOf, toDay } from 'lib/dates'
 import { shortPhase } from 'lib/phases'
 
@@ -12,7 +12,8 @@ import styles from 'styles/TimerPill.module.css'
 // The running timer, in the page header wherever you are, with a button to
 // end it. Nothing shows when no timer runs.
 export default function TimerPill() {
-  const { timer, elapsed, isPaused, isBusy, togglePause, end } = useTimer()
+  const { timer, isPaused, isBusy, togglePause, end } = useTimer()
+  const elapsed = useTimerElapsed()
   const { options, phaseLabel } = useOptions()
   if (!timer) return null
   // A SPinno ticket's step (e.g. "Code"), or the phase's short name

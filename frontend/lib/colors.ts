@@ -18,6 +18,13 @@ export const PHASE_COLORS: Record<string, string> = {
   review: '#a0a6c0',
 }
 
+// Each phase's colour as admins set it (Maintenance), once the options
+// arrive; the built-in ones above until then. Changed in place, so every
+// screen holding PHASE_COLORS sees an added phase's colour.
+export function setPhaseColors(phases: { value: string; color: string }[]) {
+  for (const p of phases) if (p.color) PHASE_COLORS[p.value] = p.color
+}
+
 export const SUBMISSION_COLORS: Record<string, string> = {
   app: '#3ccf91',
   imported: '#5b9dff',

@@ -63,6 +63,16 @@ func (r *CheckInRepository) FindUntil(ctx context.Context, last calendar.Day) ([
 	)
 }
 
+func (r *CheckInRepository) FindByUserUntil(ctx context.Context, userID user.ID, last calendar.Day) ([]*worklog.CheckIn, error) {
+	// Ordered as FindUntil, so a user's totals come out the same either way
+	return r.query(ctx, `
+		SELECT `+checkInColumns+` FROM checkins
+		WHERE user_id = $1 AND day <= $2
+		ORDER BY worked_at, created_at`,
+		string(userID), last.String(),
+	)
+}
+
 const upsertCheckIn = `
 	INSERT INTO checkins (` + checkInColumns + `)
 	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
@@ -176,11 +186,12 @@ func (r *CheckInRepository) DeleteTicket(ctx context.Context, userID user.ID, ti
 			return 0, err
 		}
 	}
-	// A spec ticket's backend and web tickets go back to no spec, rather
-	// than sit under one that's gone
-	if ticket.Repo == project.RepoSpec {
-		_, err := tx.ExecContext(ctx, `DELETE FROM ticket_parents WHERE user_id = $1 AND project = $2 AND parent = $3`,
-			string(userID), ticket.Project.String(), ticket.Number)
+	// A parent ticket's tickets go back to no parent, rather than sit under
+	// one that's gone
+	if ticket.Repo.HasParent() {
+		_, err := tx.ExecContext(ctx,
+			`DELETE FROM ticket_parents WHERE user_id = $1 AND project = $2 AND parent_repo = $3 AND parent = $4`,
+			string(userID), ticket.Project.String(), string(ticket.Repo), ticket.Number)
 		if err != nil {
 			return 0, err
 		}
@@ -253,8 +264,8 @@ func scanCheckIn(s scanner) (*worklog.CheckIn, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Rebuilt as saved: a limit tightened since (e.g. MaxHours) must not
-	// stop older entries from loading
+	// Rebuilt as saved: a rule tightened since must not stop older entries
+	// from loading
 	return worklog.Restore(worklog.ID(id), user.ID(userID), worklog.Source(source), worklog.Entry{
 		Ticket:   key,
 		Title:    title,

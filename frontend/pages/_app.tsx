@@ -2,6 +2,7 @@ import type { AppProps } from 'next/app'
 import { Poppins } from 'next/font/google'
 
 import { AuthProvider } from 'hooks/useAuth'
+import usePresence from 'hooks/usePresence'
 import { TimerProvider } from 'hooks/useTimer'
 
 import 'styles/globals.css'
@@ -15,6 +16,12 @@ const poppins = Poppins({
   display: 'swap',
 })
 
+// Tells the server the logged-in user is on the site, from every page
+function Presence() {
+  usePresence()
+  return null
+}
+
 export default function App({ Component, pageProps }: AppProps) {
   return (
     <>
@@ -25,6 +32,7 @@ export default function App({ Component, pageProps }: AppProps) {
         }
       `}</style>
       <AuthProvider>
+        <Presence />
         <TimerProvider>
           <Component {...pageProps} />
         </TimerProvider>

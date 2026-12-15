@@ -24,9 +24,10 @@ type Props = {
 export default function FormActions(props: Props) {
   const { hint, isError = false, compact = false, onCancel, cancelLabel = 'Cancel', isBusy = false, children } = props
   const hintClass = [styles.hint, compact && styles.compact, isError && styles.error].filter(Boolean).join(' ')
+  const actionsClass = [styles.actions, compact && styles.compact].filter(Boolean).join(' ')
 
   return (
-    <div className={styles.actions}>
+    <div className={actionsClass}>
       {hint !== undefined && (
         <p className={hintClass} aria-live="polite">
           {hint}

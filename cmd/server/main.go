@@ -43,6 +43,17 @@ func main() {
 	timerService := application.NewTimerService(postgres.NewTimerRepository(db), checkIns, progress, types, parents, planned)
 	reportService := application.NewReportService(postgres.NewReportRepository(db), checkIns, users)
 	teamService := application.NewTeamService(users, postgres.NewTimerRepository(db), checkIns, memberService)
+	presenceHandler := rest.NewPresenceHandler(application.NewPresenceService(postgres.NewPresenceRepository(db)))
+	// The phases and the ticket types' steps as admins set them up, in use
+	// from the start
+	phaseService := application.NewPhaseService(postgres.NewPhaseRepository(db))
+	if err := phaseService.Load(context.Background()); err != nil {
+		log.Fatalf("load phases: %v", err)
+	}
+	workflowService := application.NewWorkflowService(postgres.NewWorkflowRepository(db), postgres.NewTypeSettingRepository(db), postgres.NewPhaseRepository(db))
+	if err := workflowService.Load(context.Background()); err != nil {
+		log.Fatalf("load workflows: %v", err)
+	}
 
 	go runWeeklyReports(reportService)
 	go stopClosedTimers(timerService)
@@ -50,18 +61,25 @@ func main() {
 	authHandler := rest.NewAuthHandler(authService, os.Getenv("COOKIE_SECURE") == "true")
 
 	r := mux.NewRouter()
+	r.Use(rest.LogRequests)
 	rest.RegisterPublic(r)
 	authHandler.Register(r)
 
 	members := r.NewRoute().Subrouter()
 	members.Use(authHandler.RequireUser)
-	rest.NewCheckInHandler(checkInService).Register(members)
+	// A change the page sends again (it hung on the way) is made only once
+	members.Use(rest.NewIdempotency().Middleware)
+	rest.NewCheckInHandler(checkInService, timerService).Register(members)
 	rest.NewTimerHandler(timerService).Register(members)
 	rest.NewTeamHandler(teamService).Register(members)
+	presenceHandler.Register(members)
 
 	admins := members.NewRoute().Subrouter()
 	admins.Use(rest.RequireAdmin)
 	rest.NewAdminHandler(memberService, reportService, userAdminService).Register(admins)
+	presenceHandler.RegisterAdmin(admins)
+	rest.NewWorkflowHandler(workflowService).RegisterAdmin(admins)
+	rest.NewPhaseHandler(phaseService).RegisterAdmin(admins)
 
 	port := envOr("PORT", "8000")
 	fmt.Printf("Server is running on port %s...\n", port)

@@ -7,6 +7,7 @@ import PageLayout from 'components/layouts/PageLayout'
 import WeekPicker from 'components/molecules/WeekPicker'
 import WeekOverview from 'components/organisms/WeekOverview'
 import useMemberWeek from 'hooks/useMemberWeek'
+import { memberTimelineHref } from 'lib/tickets'
 
 // One member's dashboard, exactly as they see it, for admins.
 export default function MemberDashboard() {
@@ -25,6 +26,12 @@ export default function MemberDashboard() {
       actions={
         <>
           <WeekPicker week={week} onChange={setWeek} />
+          {id && (
+            <LinkButton href={memberTimelineHref(id, week)}>
+              <Icon name="ticket" size={16} />
+              Their timeline
+            </LinkButton>
+          )}
           <LinkButton href="/admin/members">
             <Icon name="users" size={16} />
             All members
@@ -36,7 +43,15 @@ export default function MemberDashboard() {
       {isLoading && !data ? (
         <Message>Loading…</Message>
       ) : (
-        data && <WeekOverview name={name} data={data} isLoading={isLoading} />
+        data && (
+          <WeekOverview
+            name={name}
+            data={data}
+            isLoading={isLoading}
+            // Each ticket opens in their timeline, in this week
+            ticketHref={(t) => memberTimelineHref(data.user.id, data.period.first, t.ticketKey)}
+          />
+        )
       )}
     </PageLayout>
   )

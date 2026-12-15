@@ -29,6 +29,7 @@ const userColumns = `id, name, username, password_hash, team, role, created_at, 
 var userTables = []string{
 	"sessions", "timers", "imports", "checkins", "planned_tickets",
 	"ticket_dates", "ticket_progress", "ticket_parents", "ticket_types",
+	"user_presence",
 }
 
 func (r *UserRepository) NextID(ctx context.Context) (user.ID, error) {

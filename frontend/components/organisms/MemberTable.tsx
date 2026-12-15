@@ -7,7 +7,7 @@ import PersonCell from 'components/molecules/PersonCell'
 import useAuth from 'hooks/useAuth'
 import useOptions from 'hooks/useOptions'
 import { ROLE_OPTIONS } from 'lib/accounts'
-import { formatDateTime, formatDay, formatHours } from 'lib/dates'
+import { formatDateTime, formatDay, formatShortHours } from 'lib/dates'
 import { MemberWeek } from 'types/worklog'
 
 import styles from 'styles/Table.module.css'
@@ -91,7 +91,7 @@ export default function MemberTable(props: Props) {
               </td>
               <td className={styles.num}>{m.activity.checkIns}</td>
               <td className={styles.num}>
-                {formatHours(m.activity.hours)} / {formatHours(m.activity.expectedHours)}
+                {formatShortHours(m.activity.hours)} / {formatShortHours(m.activity.expectedHours)}
               </td>
               <td className={styles.muted}>{m.activity.missedDays.map(formatDay).join(', ') || '—'}</td>
               <td>

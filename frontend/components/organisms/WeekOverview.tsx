@@ -27,18 +27,24 @@ type Props = {
   isOwn?: boolean
   // Shown right under the Check-ins and Tickets tiles, e.g. Team activity
   afterStats?: ReactNode
+  // Someone else's view (an admin's): where each ticket opens, e.g. the
+  // member's timeline at it
+  ticketHref?: (t: TicketRow) => string
 }
 
 // A member's week: the tickets they worked on and where the time went.
 export default function WeekOverview(props: Props) {
-  const { name, data, isLoading, isOwn = false, afterStats } = props
+  const { name, data, isLoading, isOwn = false, afterStats, ticketHref } = props
   const { options, phaseLabel, statusLabel } = useOptions()
   const router = useRouter()
 
   // Opens the ticket in My timeline, in the same week: its progress steps,
-  // or the form to edit its times
+  // or the form to edit its times. from=dashboard gives My timeline a Back
+  // button to here.
   const timelineHref = (t: TicketRow, open: 'progress' | 'edit') =>
-    isOwn && data ? `/timeline?week=${data.period.first}&${open}=${encodeURIComponent(t.ticketKey)}` : undefined
+    isOwn && data
+      ? `/timeline?week=${data.period.first}&${open}=${encodeURIComponent(t.ticketKey)}&from=dashboard`
+      : undefined
 
   // The form, opened on a round's tab and in a field when given
   const editHref = (t: TicketRow, at: { round?: number; field?: string }) => {
@@ -63,7 +69,7 @@ export default function WeekOverview(props: Props) {
     primary: `${t.ticketKey} · ${t.title}`,
     secondary,
     aside: formatHoursMinutes(t.totalHours),
-    href: timelineHref(t, 'progress'),
+    href: isOwn ? timelineHref(t, 'progress') : ticketHref?.(t),
   })
 
   const inProgress = byLatest
@@ -163,6 +169,7 @@ export default function WeekOverview(props: Props) {
           onEdit={isOwn ? (t, field) => router.push(editHref(t, { field })) : undefined}
           onEditRound={isOwn ? (t, round, field) => router.push(editHref(t, { round, field })) : undefined}
           onOpen={isOwn ? (t) => router.push(timelineHref(t, 'progress') ?? '/timeline') : undefined}
+          ticketHref={isOwn ? undefined : ticketHref}
         />
       )}
     </>

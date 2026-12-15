@@ -338,3 +338,167 @@ func TestTeamSheetNoSPinnoTickets(t *testing.T) {
 		t.Errorf("L5 = %q, want 0", got)
 	}
 }
+
+// usePhases puts eight phases in use for the test: the built-in six with
+// "Design" added after Planning and "Deploy" at the end.
+func usePhases(t *testing.T) []worklog.Phase {
+	t.Helper()
+	var settings []worklog.PhaseSetting
+	for _, s := range worklog.DefaultPhaseSettings() {
+		settings = append(settings, s)
+		if s.Phase == worklog.PhasePlanning {
+			settings = append(settings, worklog.PhaseSetting{Phase: "design", Label: "Design", ShortLabel: "Design", Hint: "Draw it up.", Color: "#123456"})
+		}
+	}
+	settings = append(settings, worklog.PhaseSetting{Phase: "deploy", Label: "Deploy", ShortLabel: "Deploy", Hint: "Ship it.", Color: "#654321"})
+	worklog.UsePhases(settings)
+	t.Cleanup(func() { worklog.UsePhases(nil) })
+	phases := worklog.Phases()
+	if len(phases) != 8 || phases[3] != "design" || phases[7] != "deploy" {
+		t.Fatalf("phases = %v", phases)
+	}
+	return phases
+}
+
+// With phases added, every column after the phases moves along and the
+// totals cover exactly the phase columns.
+func TestTeamSheetMorePhases(t *testing.T) {
+	phases := usePhases(t)
+	u, err := user.New("bb1", "Martin", "bb1@example.com", "hash", project.BlackBox, user.RoleMember, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	members := []application.MemberTimeline{{User: u, Tickets: []report.TicketRow{
+		{Ticket: worklog.TicketKey{Project: project.BlackBox, Number: "353"}, Title: "Go upgrade", Status: worklog.StatusOngoing,
+			ReviewBacks: 2, Note: "Waiting",
+			PhaseHours: map[worklog.Phase]float64{worklog.PhaseInvestigation: 1, "design": 2, "deploy": 0.5}},
+		{Ticket: worklog.TicketKey{Project: project.SPinno, Repo: project.RepoWeb, Number: "4234"}, Title: "child", Status: worklog.StatusDone,
+			Type: "implementation", ReviewBacks: 3, PhaseHours: map[worklog.Phase]float64{"design": 1, worklog.PhaseReview: 3}},
+	}}}
+	var buf bytes.Buffer
+	if err := WriteTeamSheet(&buf, members, ""); err != nil {
+		t.Fatal(err)
+	}
+	f, err := excelize.OpenReader(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	expect := func(sheet string, cells map[string]string, get func(sheet, ref string) (string, error), what string) {
+		t.Helper()
+		for ref, want := range cells {
+			got, err := get(sheet, ref)
+			if err != nil {
+				t.Fatalf("%s!%s: %v", sheet, ref, err)
+			}
+			if !sameNumber(got, want) {
+				t.Errorf("%s!%s %s = %q, want %q", sheet, ref, what, got, want)
+			}
+		}
+	}
+	values := func(sheet string, cells map[string]string) {
+		t.Helper()
+		expect(sheet, cells, func(s, r string) (string, error) { return f.GetCellValue(s, r) }, "value")
+	}
+	formulas := func(sheet string, cells map[string]string) {
+		t.Helper()
+		expect(sheet, cells, func(s, r string) (string, error) { return f.GetCellFormula(s, r) }, "formula")
+	}
+	calcs := func(sheet string, cells map[string]string) {
+		t.Helper()
+		expect(sheet, cells, func(s, r string) (string, error) {
+			return f.CalcCellValue(s, r, excelize.Options{RawCellValue: true})
+		}, "result")
+	}
+	// The phase labels in order along a header row, from column first
+	labels := func(sheet string, row, first int) {
+		t.Helper()
+		cells := map[string]string{}
+		for i, ph := range phases {
+			cells[ref(first+i, row)] = ph.Label()
+		}
+		values(sheet, cells)
+	}
+
+	// The member's tab: phases G to N, then Review-Back Count, Total Hours, Remarks
+	labels("Martin", 3, 7)
+	values("Martin", map[string]string{
+		"F3": "End Date", "O3": "Review-Back Count (#)", "P3": "Total Hours", "Q3": "Remarks",
+		"G2": "TIMELINE — HOURS SPENT PER PHASE", "O2": "RESULT",
+		"J4": "2 h 00 m", "N4": "0 h 30 m", "O4": "2", "Q4": "Waiting",
+	})
+	formulas("Martin", map[string]string{"P4": `IF(COUNT(G4:N4)=0,"",SUM(G4:N4))`, "P500": `IF(COUNT(G500:N500)=0,"",SUM(G500:N500))`})
+	calcs("Martin", map[string]string{"P4": "0.145833333333333"}) // 3 h 30 m
+	if merged, err := f.GetMergeCells("Martin"); err != nil {
+		t.Fatal(err)
+	} else {
+		want := map[string]bool{"A2:F2": true, "G2:N2": true, "O2:P2": true}
+		for _, m := range merged {
+			delete(want, m.GetStartAxis()+":"+m.GetEndAxis())
+		}
+		if len(want) > 0 {
+			t.Errorf("Martin merges = %v, missing %v", merged, want)
+		}
+	}
+
+	// Summary: phases D to K, then Total Hours, Avg Hours, Review-Backs, Avg Review-Backs
+	labels("Summary", 5, 4)
+	values("Summary", map[string]string{
+		"C5": "Done", "L5": "Total Hours", "M5": "Avg Hours / Ticket", "N5": "Total Review-Backs", "O5": "Avg Review-Backs / Ticket",
+		"A6": "Martin", "A7": "BLACKBOX TOTAL",
+	})
+	formulas("Summary", map[string]string{
+		"G6": `SUMIF('Martin'!A4:A1000,"BlackBox",'Martin'!J4:J1000)`,
+		"K6": `SUMIF('Martin'!A4:A1000,"BlackBox",'Martin'!N4:N1000)`,
+		"L6": "SUM(D6:K6)", "M6": "IF(B6=0,0,L6/B6)",
+		"N6": `SUMIF('Martin'!A4:A1000,"BlackBox",'Martin'!O4:O1000)`, "O6": "IF(B6=0,0,N6/B6)",
+		"L7": "SUM(L6:L6)", "M7": "IF(B7=0,0,L7/B7)", "O7": "IF(B7=0,0,N7/B7)",
+	})
+	calcs("Summary", map[string]string{"L6": "0.145833333333333", "N6": "2", "O6": "2", "N12": "3", "L12": "0.166666666666667"})
+
+	// SPinno timeline: phases F to M, then Total Hours, Total Review-Backs
+	labels("SPinno Ticket Timeline", 4, 6)
+	values("SPinno Ticket Timeline", map[string]string{
+		"N4": "Total Hours", "O4": "Total Review-Backs", "A5": "Web#4234", "O5": "3", "A6": "SPinno TOTAL",
+	})
+	formulas("SPinno Ticket Timeline", map[string]string{
+		"N5": `IF(COUNT(F5:M5)=0,"-",SUM(F5:M5))`,
+		"N6": `SUMIF($B$5:$B$5,"Child",N5:N5)`, "O6": `SUMIF($B$5:$B$5,"Child",O5:O5)`,
+	})
+	calcs("SPinno Ticket Timeline", map[string]string{"N5": "0.166666666666667", "O6": "3"})
+
+	// The guide lists all the phases
+	values("Guide", map[string]string{"A8": "   Design", "A12": "   Deploy", "A14": "5. Total Hours", "B14": "Auto-calculated = sum of all 8 phases. Don't type here."})
+}
+
+// A web ticket made a parent heads its own family, apart from a spec with
+// the same number: tickets go under the parent their repo and number name.
+func TestSpinnoFamiliesWebParent(t *testing.T) {
+	u, err := user.New("sp1", "Markrey", "sp1@example.com", "hash", project.SPinno, user.RoleMember, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func(repo project.Repo, n string) worklog.TicketKey {
+		return worklog.TicketKey{Project: project.SPinno, Repo: repo, Number: n}
+	}
+	members := []application.MemberTimeline{{User: u, Tickets: []report.TicketRow{
+		{Ticket: key(project.RepoWeb, "130"), Title: "Cart", MadeParent: true, PhaseHours: map[worklog.Phase]float64{}},
+		{Ticket: key(project.RepoBackend, "20"), Title: "Cart API", Type: "implementation", Parent: "130", ParentRepo: "web",
+			PhaseHours: map[worklog.Phase]float64{worklog.PhaseCoding: 2}},
+		{Ticket: key(project.RepoSpec, "130"), Title: "Another spec", Type: "investigation",
+			PhaseHours: map[worklog.Phase]float64{}},
+	}}}
+	families := spinnoFamilies(members)
+	if len(families) != 2 {
+		t.Fatalf("got %d families, want 2: the spec alone, then the web parent", len(families))
+	}
+	if families[0].parent != nil || len(families[0].kids) != 1 || families[0].kids[0].row.Ticket != key(project.RepoSpec, "130") {
+		t.Errorf("first family = %+v, want spec #130 alone", families[0])
+	}
+	web := families[1]
+	if web.parent == nil || web.parent.row.Ticket != key(project.RepoWeb, "130") {
+		t.Fatalf("second family's parent = %+v, want web #130", web.parent)
+	}
+	if len(web.kids) != 1 || web.kids[0].row.Ticket != key(project.RepoBackend, "20") {
+		t.Errorf("web #130's tickets = %+v, want backend #20", web.kids)
+	}
+}

@@ -1,0 +1,1107 @@
+/* Maintenance: the phases (an editable table) and each ticket type's steps
+   (a list with the picked step's form beside it) */
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---- Sections: Phases | Ticket type steps ---- */
+
+.sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: -1px;
+  padding: 10px 16px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.section span {
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.section:hover {
+  color: var(--text);
+}
+
+.section:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.sectionActive,
+.sectionActive:hover {
+  border-bottom-color: var(--accent);
+  color: var(--text);
+}
+
+/* ---- Phases ---- */
+
+/* The timeline's header as it will be */
+.preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-bottom: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-bg);
+}
+
+.previewLabel {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.previewRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.chip i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.chipInvalid {
+  border-color: var(--red);
+  color: var(--error-text);
+}
+
+.chipFixed {
+  color: var(--text-muted);
+  font-weight: 500;
+  border-style: dashed;
+}
+
+.phaseTable {
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* Order · colour · name · short name · description · remove */
+.phaseRow {
+  display: grid;
+  grid-template-columns: 96px 52px minmax(180px, 1.3fr) minmax(130px, 0.8fr) minmax(180px, 1.6fr) 44px;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+  border-left: 3px solid transparent;
+}
+
+.phaseHead {
+  align-items: center;
+  border-top: 0;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.rowChanged {
+  border-left-color: var(--amber);
+}
+
+.rowNew {
+  border-left-color: var(--green);
+}
+
+.rowInvalid {
+  border-left-color: var(--red);
+  background: color-mix(in srgb, var(--red) 6%, transparent);
+}
+
+.rowDragging {
+  opacity: 0.45;
+}
+
+.rowOver {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.colOrder {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 38px;
+}
+
+.grip {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.grip:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.grip:active {
+  cursor: grabbing;
+}
+
+.order {
+  min-width: 18px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.arrows {
+  display: flex;
+  flex-direction: column;
+}
+
+.arrows button {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.arrows button:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.arrows button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.colColor {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+}
+
+.colorInput {
+  width: 38px;
+  height: 32px;
+  padding: 2px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  cursor: pointer;
+}
+
+.colName {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* An input in a table cell: smaller than a form's */
+.cellInput {
+  padding: 7px 10px;
+  font-size: 0.9rem;
+}
+
+.cellInput[aria-invalid='true'] {
+  border-color: var(--red);
+}
+
+.rowBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cellError {
+  color: var(--error-text);
+  font-size: 0.78rem;
+}
+
+.colRemove {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.addRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 12px 12px 15px;
+  border-top: 1px dashed var(--border-strong);
+  background: var(--panel-bg);
+  color: var(--text-muted);
+}
+
+.addRow input {
+  max-width: 360px;
+}
+
+.footnote {
+  margin: 12px 2px 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+/* Narrow: each phase becomes a card, its fields stacked */
+@media (max-width: 900px) {
+  .phaseHead {
+    display: none;
+  }
+
+  .phaseRow {
+    grid-template-columns: auto 1fr auto;
+    grid-template-areas:
+      'order color remove'
+      'name name name'
+      'short short short'
+      'hint hint hint';
+  }
+
+  .colOrder {
+    grid-area: order;
+  }
+
+  .colColor {
+    grid-area: color;
+  }
+
+  .colName {
+    grid-area: name;
+  }
+
+  .phaseRow > :nth-child(4) {
+    grid-area: short;
+  }
+
+  .colHint {
+    grid-area: hint;
+  }
+
+  .colRemove {
+    grid-area: remove;
+  }
+
+  .addRow {
+    flex-wrap: wrap;
+  }
+
+  .addRow input {
+    flex: 1;
+    max-width: none;
+  }
+}
+
+/* ---- Ticket type steps ---- */
+
+/* The ticket types, one tab each */
+.tabs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.tab {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tab:hover {
+  background: var(--surface-hover);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tabActive,
+.tabActive:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.tabLabel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.tabMeta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.unsavedDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--orange);
+}
+
+/* Each round's steps as boxes joined by arrows, the picked one's form below */
+.stepsLayout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.flowList {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.flowGroup + .flowGroup {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.listTitle h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.listTitle p {
+  margin: 2px 0 10px;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.count {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 10px 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.flowItem {
+  display: flex;
+  align-items: center;
+}
+
+.flowBox {
+  position: relative;
+  display: flex;
+  width: 190px;
+  height: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.flowBox:hover {
+  border-color: var(--accent);
+  box-shadow: var(--shadow);
+}
+
+.flowBoxActive,
+.flowBoxActive:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.flowBoxInvalid,
+.flowBoxInvalid:hover {
+  border-color: var(--red);
+}
+
+.flowBoxInvalid .listName {
+  color: var(--error-text);
+}
+
+.flowBoxOver {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.flowGrip {
+  position: absolute;
+  top: 6px;
+  right: 4px;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--text-muted);
+  cursor: grab;
+  opacity: 0;
+  touch-action: none;
+}
+
+.flowBox:hover .flowGrip,
+.flowBoxActive .flowGrip {
+  opacity: 1;
+}
+
+.flowGrip:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.flowGrip:active {
+  cursor: grabbing;
+}
+
+.flowButton {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 10px 26px 10px 10px;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.flowButton:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.flowHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.listNumber {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.flowBoxActive .listNumber {
+  background: var(--accent);
+  color: #fff;
+}
+
+.listName {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.88rem;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.listMeta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 0.72rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.listMeta i {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+
+/* The step's description, two lines at most */
+.flowHint {
+  display: -webkit-box;
+  overflow: hidden;
+  margin-top: 2px;
+  color: var(--text);
+  font-size: 0.78rem;
+  line-height: 1.35;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.flowHintEmpty {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.flowArrow {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 30px;
+  color: var(--text-muted);
+}
+
+.flowAdd {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 130px;
+  min-height: 76px;
+  height: 100%;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.flowAdd:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.listEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding: 10px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+}
+
+.listEmpty p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+/* On a phone the flow runs down the page */
+@media (max-width: 600px) {
+  .flow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .flowItem {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .flowBox,
+  .flowAdd {
+    width: 100%;
+  }
+
+  .flowAdd {
+    min-height: 44px;
+  }
+
+  .flowArrow {
+    width: auto;
+    height: 26px;
+    transform: rotate(90deg);
+  }
+
+  .flowGrip {
+    opacity: 1;
+  }
+}
+
+.stepDetail {
+  padding: 18px 20px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.detailHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 16px;
+}
+
+.detailHead h3 {
+  margin: 2px 0 0;
+  font-size: 1.1rem;
+}
+
+.detailEyebrow {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.stepTools {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+
+.detailFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px;
+}
+
+.wide {
+  grid-column: 1 / -1;
+}
+
+.fieldTitle {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+/* Work, review or action, as three cards to pick from */
+.kindPicker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.kind {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kind span {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+}
+
+.kind:hover {
+  border-color: var(--border-strong);
+}
+
+.kind:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.kindActive,
+.kindActive:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+/* In place of the column select for an action, the same height */
+.noTime {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.noTime p {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  margin: 0;
+  font-weight: 400;
+}
+
+.empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.problem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  color: var(--error-text);
+  font-size: 0.85rem;
+}
+
+/* ---- Save, discard and reset: kept in view at the bottom ---- */
+
+.saveBar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+/* Something to save: it stands out */
+.saveBarActive {
+  border-color: var(--accent);
+  box-shadow: var(--shadow);
+}
+
+.saveState {
+  flex: 1;
+  min-width: 160px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+.saveBarActive .saveState {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.saveError,
+.saveBarActive .saveError {
+  color: var(--error-text);
+}
+
+@media (max-width: 600px) {
+  .saveBar button {
+    flex: 1;
+  }
+}
+
+.detail {
+  min-width: 0;
+}
+
+/* ---- Ticket types: add, rename, delete ---- */
+
+.tabNew {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: none;
+  color: var(--text-muted);
+}
+
+.tabNew:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tabNew .tabLabel {
+  color: inherit;
+}
+
+/* The type shown: its name, and Rename / Delete */
+.typeBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 14px;
+}
+
+.typeBar h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.typeBar p {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 0.82rem;
+}
+
+.typeForm {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.repoPicker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.repoPicker legend {
+  margin-bottom: 6px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+
+.repoOption {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-sm);
+  background: var(--input-bg);
+  cursor: pointer;
+}
+
+.repoOption input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.repoPicker:disabled .repoOption {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.fieldNote {
+  margin: -8px 0 0;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+/* On the box picked: its form is below the steps */
+.flowEditing {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  font-style: normal;
+}
+
+/* The form of the box picked, marked in the same colour */
+.stepDetail {
+  border-top: 3px solid var(--accent);
+}
+
+.ownerNote {
+  margin: -4px 0 12px;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.usedBy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+
+.stepDetail .fieldNote {
+  margin: 6px 0 0;
+}
+
+/* ---- A ticket type: 1 the phases it uses, 2 its steps ---- */
+
+.typeSection {
+  margin-bottom: 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.typeSection h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 4px;
+  font-size: 0.95rem;
+}
+
+.typeSection > .hint {
+  margin-bottom: 12px;
+}
+
+.hint {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.85rem;
+}
+
+/* The step number before a section's title */
+.stepBadge {
+  display: inline-grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+/* The phases a type uses: each one switched on or off */
+.phaseChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.phaseChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 6px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.phaseChip i {
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  opacity: 0.5;
+}
+
+.phaseChip:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.phaseChip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.phaseChipOn {
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.phaseChipOn i {
+  opacity: 1;
+}
+
+.phaseChip:disabled {
+  cursor: default;
+  opacity: 0.75;
+}

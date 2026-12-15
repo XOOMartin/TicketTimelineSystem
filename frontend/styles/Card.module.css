@@ -194,9 +194,21 @@
 }
 
 /* A short hint that gives way to three buttons rather than pushing them
-   onto a second line */
+   onto a second line: the buttons stay in one row and the hint wraps its
+   own text in whatever room is left */
+.actions.compact {
+  flex-wrap: nowrap;
+}
+
 .actions .hint.compact {
-  min-width: 120px;
+  min-width: 0;
+}
+
+/* Too narrow for all three side by side: wrap after all */
+@media (max-width: 640px) {
+  .actions.compact {
+    flex-wrap: wrap;
+  }
 }
 
 .actions .error {

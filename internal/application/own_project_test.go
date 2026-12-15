@@ -37,40 +37,6 @@ func (r plannedWith) Find(_ context.Context, _ user.ID, key worklog.TicketKey) (
 	return worklog.PlannedTicket{}, worklog.ErrNotFound
 }
 
-// A member's new tickets are in the project they chose at signup; tickets
-// they already have in the other one can still be worked on.
-func TestOwnProject(t *testing.T) {
-	u, err := user.New("u1", "Martin", "m@example.com", "hash", project.BlackBox, user.RoleMember, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	blackBox := worklog.TicketKey{Project: project.BlackBox, Number: "3287"}
-	logged := worklog.TicketKey{Project: project.SPinno, Repo: project.RepoWeb, Number: "4234"}
-	added := worklog.TicketKey{Project: project.SPinno, Repo: project.RepoSpec, Number: "325"}
-	fresh := worklog.TicketKey{Project: project.SPinno, Repo: project.RepoSpec, Number: "999"}
-	checkIns := checkInsWith{tickets: map[worklog.TicketKey]bool{logged: true}}
-	planned := plannedWith{tickets: map[worklog.TicketKey]bool{added: true}}
-
-	for _, tc := range []struct {
-		name string
-		key  worklog.TicketKey
-		ok   bool
-	}{
-		{"a ticket in their own project", blackBox, true},
-		{"another project's ticket they logged time on before", logged, true},
-		{"another project's ticket they added before", added, true},
-		{"a new ticket in another project", fresh, false},
-	} {
-		err := ownProject(context.Background(), checkIns, planned, u, tc.key)
-		if tc.ok && err != nil {
-			t.Errorf("%s: refused: %v", tc.name, err)
-		}
-		if !tc.ok && !errors.Is(err, worklog.ErrInvalid) {
-			t.Errorf("%s: got %v, want it refused", tc.name, err)
-		}
-	}
-}
-
 // Only Find is used, and it fails
 type plannedFailing struct {
 	worklog.PlannedTicketRepository

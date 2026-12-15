@@ -12,8 +12,6 @@ import { StoppedTimer, Timer, TimerInput } from 'types/worklog'
 
 type TimerState = {
   timer: Timer | null
-  // Milliseconds worked, ticking every second while it counts; pauses left out
-  elapsed: number
   isPaused: boolean
   isBusy: boolean
   // Both resolve to the timer that was ended (start ends a running one
@@ -32,9 +30,19 @@ type TimerState = {
   end: () => void
   // Goes up each time ending a timer logs time, so pages can reload
   loggedCount: number
+  // For a timer the server ended along with another change (a step's result):
+  // shows it ended. The page reloads with that change, so this doesn't add one.
+  ended: (stopped: StoppedTimer | null) => void
+  // Asks the server whether a timer runs, e.g. after a change that may have
+  // ended it failed
+  refresh: () => void
 }
 
 const TimerContext = createContext<TimerState | null>(null)
+// Milliseconds worked, ticking every second while it counts; pauses left out.
+// Apart from the rest, so only what shows the clock redraws every second, not
+// every page and form that uses the timer.
+const TimerClockContext = createContext(0)
 
 // Set in the tab's session storage as a page goes away with a timer running.
 // Only the same tab sees it again, so a page that finds it was reloaded (or
@@ -175,8 +183,8 @@ export function TimerProvider(props: { children: ReactNode }) {
   }, [])
 
   const logged = useCallback(
-    (s: StoppedTimer) => {
-      if (s.minutes > 0) setLoggedCount((n) => n + 1)
+    (s: StoppedTimer, reload = true) => {
+      if (reload && s.minutes > 0) setLoggedCount((n) => n + 1)
       return s.minutes > 0
         ? `Logged ${formatShortHours(s.minutes / 60)} on ${describe(s.timer)}`
         : `Under a minute on ${describe(s.timer)}, so nothing was logged`
@@ -266,6 +274,17 @@ export function TimerProvider(props: { children: ReactNode }) {
     [],
   )
 
+  const ended = useCallback(
+    (s: StoppedTimer | null) => {
+      setTimer(null)
+      if (s) setNotice({ text: logged(s, false), tone: 'success' })
+    },
+    [logged],
+  )
+  const refresh = useCallback(() => {
+    sayOpen()
+  }, [sayOpen])
+
   const togglePause = useCallback(() => {
     ;(timer?.pausedAt ? resume() : pause()).catch(() => {})
   }, [timer?.pausedAt, pause, resume])
@@ -282,7 +301,6 @@ export function TimerProvider(props: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       timer,
-      elapsed,
       isPaused,
       isBusy,
       start,
@@ -293,13 +311,15 @@ export function TimerProvider(props: { children: ReactNode }) {
       togglePause,
       end,
       loggedCount,
+      ended,
+      refresh,
     }),
-    [timer, elapsed, isPaused, isBusy, start, stop, confirmStop, pause, resume, togglePause, end, loggedCount],
+    [timer, isPaused, isBusy, start, stop, confirmStop, pause, resume, togglePause, end, loggedCount, ended, refresh],
   )
 
   return (
     <TimerContext.Provider value={value}>
-      {props.children}
+      <TimerClockContext.Provider value={elapsed}>{props.children}</TimerClockContext.Provider>
       {switching && timer && (
         <ConfirmDialog
           title="Switch the timer?"
@@ -374,6 +394,12 @@ export function TimerProvider(props: { children: ReactNode }) {
       <Toast message={notice?.text ?? null} tone={notice?.tone} onDone={clearNotice} />
     </TimerContext.Provider>
   )
+}
+
+// The running timer's time so far in milliseconds (0 with none). Read it only
+// in small parts that show the clock: they redraw every second.
+export function useTimerElapsed(): number {
+  return useContext(TimerClockContext)
 }
 
 export default function useTimer(): TimerState {

@@ -110,6 +110,9 @@ func TestBuildWeekly(t *testing.T) {
 	if len(row.Assignees) != 2 || row.Assignees[0] != "Ana" || row.Assignees[1] != "Ben" {
 		t.Errorf("assignees = %v", row.Assignees)
 	}
+	if len(row.AssigneeIDs) != 2 || row.AssigneeIDs[0] != "ana" || row.AssigneeIDs[1] != "ben" {
+		t.Errorf("assignee IDs = %v, want [ana ben] in the names' order", row.AssigneeIDs)
+	}
 
 	if len(data.Projects) != 1 || data.Projects[0].Hours != 8.75 || data.Projects[0].ByStatus[worklog.StatusDone] != 1 {
 		t.Errorf("projects = %+v", data.Projects)
